@@ -77,12 +77,7 @@ try {
   assert.deepEqual(retry.workbook, first.workbook);
   await preview.focus();
   assert.equal(await preview.evaluate(el => el.selectionEnd - el.selectionStart), original.length);
-  // The level alone makes the package stale; switching back restores it.
-  const levelGroup = page.getByRole('group', { name: 'Mức độ' });
-  await levelGroup.getByRole('button', { name: 'B1', exact: true }).click();
-  await panel.getByText('Gói Excel + Prompt đã lỗi thời', { exact: false }).waitFor();
-  await levelGroup.getByRole('button', { name: 'B1+', exact: true }).click();
-  await panel.getByText('Gói Excel + Prompt đã lỗi thời', { exact: false }).waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('group', { name: 'Mức độ' }).count(), 0);
   // Configuration invalidates both download and copy; old prompt stays paired.
   await page.getByRole('button', { name: '5', exact: true }).click();
   await page.locator('#grammar-topic-picker').click();
@@ -94,8 +89,8 @@ try {
   const regenerated = await download('Tạo lại Excel + Prompt');
   const current = await preview.inputValue();
   assert.notEqual(regenerated.file.suggestedFilename(), first.file.suggestedFilename());
-  assert.ok(current.includes('MAIN FOCUS: Tenses'));
-  assert.ok(current.includes('Generate exactly 5 complete'));
+  assert.ok(current.startsWith('TOPIC: Tenses\nCOUNT: 5\n'));
+  assert.ok(current.includes('Write exactly COUNT English sentences'));
   // Unsaved Practice imports must not leak into the exported saved corpus.
   const imported = Array.from({ length: 5 }, (_, i) => question(`They purchase fresh fruit number ${i}.`));
   await page.getByPlaceholder('Dán JSON từ AI vào đây.', { exact: false }).fill(JSON.stringify(imported));

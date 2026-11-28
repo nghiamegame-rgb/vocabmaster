@@ -56,19 +56,13 @@ try {
   await page.getByRole('button', { name: '5', exact: true }).click();
   const selectTopic = async value => { await page.locator('#grammar-topic-picker').click(); await page.locator(`[data-topic="${value}"] button`).click(); };
   await selectTopic('Tenses');
-  assert.ok((await preview()).includes('MAIN FOCUS: Tenses'));
+  assert.ok((await preview()).startsWith('TOPIC: Tenses\nCOUNT: 5\n'));
   assert.deepEqual(data(await preview()), data(original));
-  const levelButton = name => page.getByRole('group', { name: 'Mức độ' }).getByRole('button', { name, exact: true });
-  assert.equal(await levelButton('B1+').getAttribute('aria-pressed'), 'true');
-  assert.ok((await preview()).includes('LEVEL: VSTEP B1, upper end.'));
-  await levelButton('B1–B2').click();
-  assert.ok((await preview()).includes('B1–B2 DIFFICULTY POLICY'));
-  // Changing another setting keeps the chosen level.
-  await page.getByRole('button', { name: '10', exact: true }).click();
-  await page.getByRole('button', { name: '5', exact: true }).click();
-  await selectTopic('Tenses');
-  assert.equal(await levelButton('B1–B2').getAttribute('aria-pressed'), 'true');
-  assert.deepEqual(data(await preview()), data(original));
+  // The level is fixed at VSTEP B1: no level picker on the page.
+  assert.equal(await page.getByRole('group', { name: 'Mức độ' }).count(), 0);
+  assert.equal(await page.getByText('Mức độ', { exact: true }).count(), 0);
+  assert.ok((await preview()).includes('LEVEL (fixed: VSTEP B1, target score about 5.0–5.5)'));
+  assert.ok(!(await preview()).includes('REPETITION GUARD'));
   const imported = [saved, ...Array.from({ length: 4 }, (_, i) => question(`They purchase item ${i}.`))];
   await page.locator('textarea').fill(JSON.stringify(imported));
   await page.getByRole('button', { name: 'Kiểm tra & bắt đầu' }).click();

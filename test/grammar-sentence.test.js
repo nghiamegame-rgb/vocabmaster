@@ -34,12 +34,12 @@ test('new imports enforce version, complete sentences, focus, count and exact ph
   assert.equal(validateGrammarJSON([sentence, sentence]).valid, false);
   assert.deepEqual(normalizeQuestions([sentence])[0], sentence);
   const prompt = buildGrammarPrompt({ count: 5, topic: 'Tenses' });
-  assert.ok(prompt.includes('Explain ONLY parts relevant to Tenses'));
-  assert.ok(prompt.includes('3–6 short grammarPoints'));
+  assert.ok(prompt.includes('TOPIC: Tenses'));
+  assert.ok(prompt.includes('grammarPoints: usually 2–5 points'));
   assert.ok(!prompt.includes('Identify ALL meaningful grammar points'));
-  assert.ok(buildGrammarPrompt({ topic: 'Mixed' }).includes('Mixed: choose only a few'));
+  assert.ok(buildGrammarPrompt({ topic: 'Mixed' }).includes('If TOPIC is Mixed: use a range of common grammar topics'));
   assert.ok(prompt.includes('VSTEP B1'));
-  assert.ok(prompt.includes('exactly 5'));
+  assert.ok(prompt.includes('COUNT: 5'));
 });
 
 test('frontend and actual Apps Script accept both formats and reject malformed v2 identically', () => {
