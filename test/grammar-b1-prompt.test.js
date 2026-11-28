@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildGrammarPrompt, GRAMMAR_TOPICS, GRAMMAR_COUNTS } from '../src/utils/grammarPrompt.js';
-import { prepareGrammarExport } from '../src/utils/grammarExport.js';
+import { prepareGrammarExport, buildGrammarExportSource } from '../src/utils/grammarExport.js';
 
 const savedRef = 'Never had I seen such a remarkable view, and had I known, I would have come earlier.';
 const data = { vocab: [['mitigate', 0], ['purchase', 2]], grammar: [savedRef] };
@@ -50,4 +50,8 @@ for (const level of [undefined, 'B1', 'B1+', 'B1–B2', 'C1']) assert.equal(buil
 const excel = prepareGrammarExport({ snapshot: { data, settings: { count: 15, topic: 'Conditionals' } }, key: 'k' });
 check(excel.prompt, 'excel package', { count: 15, topic: 'Conditionals', workbook: true });
 assert.ok(excel.prompt.includes(`ATTACHED WORKBOOK: ${excel.workbookName}`));
+// An old level in the settings is ignored and no longer changes the Excel snapshot key.
+const keys = [undefined, 'B1', 'B1+', 'B1–B2'].map(level => buildGrammarExportSource([], [], { count: 10, topic: 'Mixed', level }).key);
+assert.equal(new Set(keys).size, 1);
+assert.ok(!keys[0].includes('level'));
 console.log('grammar-b1-prompt: all checks passed');

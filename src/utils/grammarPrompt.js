@@ -27,9 +27,6 @@ export const TOPIC_LABELS = {
 export const GRAMMAR_TOPICS = Object.keys(TOPIC_LABELS);
 export const GRAMMAR_COUNTS = [5, 10, 15, 20];
 export const GRAMMAR_DIFFICULTIES = ['Easy', 'Medium', 'Hard'];
-export const GRAMMAR_LEVELS = ['B1', 'B1+', 'B1–B2'];
-export const DEFAULT_GRAMMAR_LEVEL = 'B1+';
-export const normalizeGrammarLevel = level => GRAMMAR_LEVELS.includes(level) ? level : DEFAULT_GRAMMAR_LEVEL;
 
 export const getTopicLabel = topic => TOPIC_LABELS[topic] || topic || 'Tổng hợp';
 export const getAvailableTopics = questions => [...new Set([...GRAMMAR_TOPICS, ...questions.map(q => q.topic).filter(Boolean)])];
