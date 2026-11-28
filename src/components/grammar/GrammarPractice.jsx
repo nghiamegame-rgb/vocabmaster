@@ -4,6 +4,7 @@ import {
   GRAMMAR_COUNTS,
   buildGrammarPrompt,
 } from '../../utils/grammarPrompt';
+import { buildClaudeGrammarPrompt } from '../../utils/grammarPromptClaude';
 import { buildGenerationTopicOptions } from '../../utils/grammarTopic';
 import { safeTopicDoneStorage, readTopicsDone, writeTopicsDone, setTopicDone } from '../../utils/grammarTopicDone';
 import { prepareGrammarImport, completeGrammarImport, formatGrammarIssue } from '../../utils/grammarImport';
@@ -35,7 +36,9 @@ export default function GrammarPractice({ onStartSession, batch, onNewBatch, set
   const [allowDuplicates, setAllowDuplicates] = useState(false);
 
   const prompt = buildGrammarPrompt({ count, topic, batchId: batch?.id, data: batch?.data });
+  const claudePrompt = buildClaudeGrammarPrompt({ count, topic, batchId: batch?.id, data: batch?.data });
   const copied = copiedPrompt === prompt && !stale;
+  const claudeCopied = copiedPrompt === claudePrompt && !stale;
   const incomplete = corpus.unresolved > 0 || corpus.invalidWords > 0;
   const [copyError, setCopyError] = useState('');
 
@@ -43,12 +46,12 @@ export default function GrammarPractice({ onStartSession, batch, onNewBatch, set
     setError(null); setImportReview(null); setExcludedItems([]); setAllowDuplicates(false);
   }
 
-  async function handleCopy() {
+  async function handleCopy(text = prompt) {
     setCopyError('');
     setCopied('');
     try {
-      await navigator.clipboard.writeText(prompt);
-      setCopied(prompt);
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
       setTimeout(() => setCopied(''), 2500);
     } catch {
       setCopyError('Không thể copy toàn bộ prompt vào clipboard. Hãy mở Xem prompt và sao chép thủ công; dữ liệu không bị cắt.');
@@ -164,7 +167,7 @@ export default function GrammarPractice({ onStartSession, batch, onNewBatch, set
 
         <div className="flex flex-wrap gap-2 pt-1">
           <button
-            onClick={handleCopy}
+            onClick={() => handleCopy()}
             disabled={incomplete || stale || topicLocked}
             className={`vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed ${
               copied
@@ -174,6 +177,19 @@ export default function GrammarPractice({ onStartSession, batch, onNewBatch, set
           >
             {copied ? <Check size={16} /> : <Copy size={16} />}
             {copied ? 'Đã copy!' : 'Copy Prompt'}
+          </button>
+          <button
+            onClick={() => handleCopy(claudePrompt)}
+            disabled={incomplete || stale || topicLocked}
+            title="Dành cho Claude (Sonnet), độ khó ~VSTEP 6.0"
+            className={`vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed ${
+              claudeCopied
+                ? 'bg-[var(--sb-forest-btn)] text-white border-2 border-[var(--sb-ink)] shadow-[var(--sb-shadow-sm)]'
+                : 'vm-btn-violet'
+            }`}
+          >
+            {claudeCopied ? <Check size={16} /> : <Copy size={16} />}
+            {claudeCopied ? 'Đã copy prompt Claude!' : 'Sao chép prompt cho Claude (~6 điểm)'}
           </button>
           <button disabled={incomplete || topicLocked} onClick={() => { onNewBatch?.(); setCopied(''); setCopyError(''); resetImportReview(); }}
             className="vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] disabled:opacity-40">
@@ -188,6 +204,8 @@ export default function GrammarPractice({ onStartSession, batch, onNewBatch, set
             {promptOpen ? 'Ẩn prompt' : 'Xem prompt'}
           </button>
         </div>
+
+        <p className="text-[var(--sb-ink-soft)] text-xs">Nút prompt Claude: dành cho Claude (Sonnet), độ khó ~VSTEP 6.0. Dán JSON trả về vào bước 3 như bình thường.</p>
 
         {promptOpen && !topicLocked && (
           <div className="bg-[var(--sb-paper-warm)] border-2 border-[var(--sb-ink-border)] rounded-xl p-4 max-h-64 overflow-y-auto animate-fade-in">

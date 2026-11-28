@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download, Copy, RefreshCw } from 'lucide-react';
 import { prepareGrammarExport, createGrammarWorkbook, downloadGrammarWorkbook } from '../../utils/grammarExport';
+import { buildClaudeGrammarPrompt } from '../../utils/grammarPromptClaude';
 
 export default function GrammarExportPanel({ source, prepared, onPrepared, syncStatuses = [], loadError = '' }) {
   const [busy, setBusy] = useState(false);
@@ -26,11 +27,13 @@ export default function GrammarExportPanel({ source, prepared, onPrepared, syncS
     } finally { setBusy(false); }
   }
 
-  async function copy() {
+  async function copy(claude = false) {
     setCopyMessage('');
     try {
-      await navigator.clipboard.writeText(prepared.prompt);
-      setCopyMessage('Đã copy prompt của gói Excel này.');
+      await navigator.clipboard.writeText(claude
+        ? buildClaudeGrammarPrompt({ ...prepared.settings, batchId: prepared.id, data: prepared.data, workbookName: prepared.workbookName })
+        : prepared.prompt);
+      setCopyMessage(claude ? 'Đã copy prompt Claude (~6 điểm) của gói Excel này.' : 'Đã copy prompt của gói Excel này.');
     } catch {
       setCopyMessage('Không thể copy tự động. Chọn toàn bộ nội dung trong ô Prompt Excel bên dưới và sao chép thủ công. Bạn vẫn có thể tải Excel.');
     }
@@ -58,7 +61,8 @@ export default function GrammarExportPanel({ source, prepared, onPrepared, syncS
       </button>
       {prepared && <>
         <button type="button" disabled={blocked || busy || stale} onClick={() => { try { downloadGrammarWorkbook(prepared.blob, prepared.workbookName); } catch (failure) { setError(`Không tải được Excel: ${failure.message}`); } }} className="vm-btn px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] disabled:opacity-40">Tải lại Excel</button>
-        <button type="button" disabled={blocked || busy || stale} onClick={copy} className="vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] disabled:opacity-40"><Copy size={16} />Copy Prompt Excel</button>
+        <button type="button" disabled={blocked || busy || stale} onClick={() => copy()} className="vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] disabled:opacity-40"><Copy size={16} />Copy Prompt Excel</button>
+        <button type="button" disabled={blocked || busy || stale} onClick={() => copy(true)} title="Dành cho Claude (Sonnet), độ khó ~VSTEP 6.0" className="vm-btn flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] disabled:opacity-40"><Copy size={16} />Sao chép prompt cho Claude (~6 điểm)</button>
       </>}
     </div>
     {error && <p className="text-[var(--sb-berry-text)] text-sm font-semibold" role="alert">{error}</p>}
