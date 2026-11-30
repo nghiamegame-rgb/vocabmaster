@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readDictationData, writeDictationData, getDictationDeviceId } from '../utils/dictationStorage';
 import {
   addLesson as addLessonTo, deleteLesson as deleteLessonFrom, recordSentenceResult as recordResultIn,
-  saveWord as saveWordIn, unsaveWord as unsaveWordIn, recordWordListen as recordListenIn, lessonsOf,
+  saveWord as saveWordIn, saveWords as saveWordsIn, unsaveWord as unsaveWordIn, recordWordListen as recordListenIn, lessonsOf,
 } from '../utils/dictationModel';
 import { canonicalJson, liveRecords, mergeDictationData, validateDictationData } from '../utils/dictationSyncMerge';
 import { DICTATION_SYNC_URL, dictationSyncMessage, fetchDictationFromCloud, pushDictationToCloud } from '../utils/dictationCloud';
@@ -150,6 +150,15 @@ export function useDictationStore({ url = DICTATION_SYNC_URL } = {}) {
     return saved ? status : 'error';
   }, [commit]);
 
+  /** Saves a pasted list in one write. → { ok, saved, exists, invalid } or { ok: false, error } */
+  const importWords = useCallback(list => {
+    if (!Array.isArray(list) || !list.length) return { ok: false, error: 'Chưa có từ nào để nhập.' };
+    let counts = null;
+    const saved = commit(current => { const r = saveWordsIn(current, list); counts = r; return r.data; });
+    if (!saved) return { ok: false, error: 'Chưa lưu được từ vào thiết bị.' };
+    return { ok: true, saved: counts.saved, exists: counts.exists, invalid: counts.invalid };
+  }, [commit]);
+
   const unsaveWord = useCallback(wordId => Boolean(commit(current => unsaveWordIn(current, wordId))), [commit]);
 
   const toggleWord = useCallback(word => {
@@ -191,7 +200,7 @@ export function useDictationStore({ url = DICTATION_SYNC_URL } = {}) {
     storageError, locked: Boolean(initial.error),
     syncStatus: sync.status, syncMessage: sync.message, lastSyncedAt: sync.lastSyncedAt, syncNow,
     addLesson, deleteLesson, recordSentenceResult,
-    saveWord, unsaveWord, toggleWord, isWordSaved, recordWordListen,
+    saveWord, importWords, unsaveWord, toggleWord, isWordSaved, recordWordListen,
     importBackup, exportBackup,
   };
 }

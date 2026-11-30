@@ -12,7 +12,7 @@ Trạng thái (cập nhật 26/11/2026): mọi phần trong tài liệu này (m�
 | Giọng đọc (dùng chung với Listening, mục 10) | `src/components/VoiceSettings.jsx`, `src/hooks/useVoices.js`, `src/utils/voiceSelection.js`, `voicePrefs.js`, `voiceSpeech.js` |
 | Hàm thuần | `dictationCheck.js` (chấm câu), `dictationParse.js` (tách câu, đọc bài dán), `dictationModel.js` (sửa dữ liệu), `dictationSyncMerge.js` (kiểm tra + hợp nhất), `dictationStorage.js` (LocalStorage), `dictationCloud.js` (gọi proxy), `dictationExport.js` (Excel) |
 | Máy chủ | `api/dictation-sync.js` (proxy Vercel), `dictation-apps-script.js` (Apps Script riêng) |
-| Test | Node: `dictation-check`, `dictation-parse`, `dictation-transcript`, `dictation-model`, `dictation-backend` (+ `test/helpers/dictation-backend.js`). Trình duyệt: `dictation-browser`, `dictation-sync-browser` |
+| Test | Node: `dictation-check`, `dictation-parse`, `dictation-transcript`, `dictation-word-import`, `dictation-model`, `dictation-backend` (+ `test/helpers/dictation-backend.js`). Trình duyệt: `dictation-browser`, `dictation-sync-browser` |
 
 ## 2. Mô hình dữ liệu
 
@@ -208,3 +208,13 @@ Mục đích: lấy transcript của bài nghe ở website khác, nghe lại b�
 - Không đổi mô hình dữ liệu, đồng bộ hay bản sao `.json`: bài tạo ra giống hệt bài dán tay. App vẫn không gọi API AI.
 
 **Test:** `dictation-transcript` (Node). Đã kiểm tra thêm bằng cách render `DictationLibrary` trong jsdom (dán transcript → chép prompt kèm transcript → dán JSON → Thêm bài; nhánh không có clipboard). **Chưa** có test trình duyệt Playwright cho nút mới, chưa thử trên chatbot thật.
+
+## 14. Nhập từ vào "Từ đã lưu" từ JSON của AI (01/12/2026 — mới sửa file, chưa commit/deploy)
+
+Mục đích: dùng prompt "AI Words" của VSTEP Owl (lưu từ khi nghe chép ở VSTEP Owl), nhưng dán JSON AI trả về vào web này.
+
+- Vị trí: Dictation → Từ đã lưu → **Danh sách** → nút **Nhập từ (JSON từ AI)** (`#dictation-word-import-open`) mở ô dán `#dictation-word-import-text`, nút `#dictation-word-import-save`.
+- `src/utils/dictationWordImport.js::parseWordImport(text)`: nhận mảng JSON kiểu VSTEP Owl `[{ "vocabulary": "tip", "viWord": …, "quiz": …, "collocations": … }]` và **chỉ lấy `vocabulary`** (Từ đã lưu cố ý chỉ là danh sách từ tiếng Anh; nghĩa, ví dụ, phiên âm, quiz, collocations… bị bỏ qua). Cũng nhận: chuỗi, khóa `word`/`english`/`term`/`phrase`, `{ "words": [...] }`, khối ```` ```json ````, chữ thừa quanh mảng, dấu phẩy thừa, nháy cong; không phải JSON thì tách theo dấu phẩy / chấm phẩy / xuống dòng. Bỏ dấu câu đầu/cuối (`displayWord`), bỏ trùng theo `normalizeWord`. JSON hỏng hoặc không có `vocabulary` thì báo lỗi. Tối đa 500 từ/lần.
+- Lưu: `dictationModel.js::saveWords` + `useDictationStore().importWords(list)` lưu cả danh sách trong **một** lần ghi; từ đã có (kể cả khác hoa/thường) được đếm "đã có", không ghi đè. Đồng bộ như lưu từ bằng tay. Cụm nhiều từ (vd "go to bed") được lưu nguyên cụm.
+
+**Test:** `dictation-word-import` (Node). Đã render `DictationWords` + `useDictationStore` thật trong jsdom: dán 8 mục JSON → lưu 8 từ vào `vocabmaster_dictation_data`, dán lại → "0 mới, 8 đã có". **Chưa** có test Playwright, chưa thử với JSON thật từ chatbot.

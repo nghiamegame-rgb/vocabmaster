@@ -58,6 +58,18 @@ export function saveWord(data, wordInput, now = Date.now()) {
   return { data: { ...data, words }, status: 'saved' };
 }
 
+/** Saves many words at once; counts what happened to each. */
+export function saveWords(data, list, now = Date.now()) {
+  const counts = { saved: 0, exists: 0, invalid: 0 };
+  let next = data;
+  for (const word of list) {
+    const result = saveWord(next, word, now);
+    counts[result.status] += 1;
+    next = result.data;
+  }
+  return { data: next, ...counts };
+}
+
 export function unsaveWord(data, wordId, now = Date.now()) {
   return {
     ...data,
