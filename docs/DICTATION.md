@@ -12,7 +12,7 @@ Trạng thái (cập nhật 26/11/2026): mọi phần trong tài liệu này (m�
 | Giọng đọc (dùng chung với Listening, mục 10) | `src/components/VoiceSettings.jsx`, `src/hooks/useVoices.js`, `src/utils/voiceSelection.js`, `voicePrefs.js`, `voiceSpeech.js` |
 | Hàm thuần | `dictationCheck.js` (chấm câu), `dictationParse.js` (tách câu, đọc bài dán), `dictationModel.js` (sửa dữ liệu), `dictationSyncMerge.js` (kiểm tra + hợp nhất), `dictationStorage.js` (LocalStorage), `dictationCloud.js` (gọi proxy), `dictationExport.js` (Excel) |
 | Máy chủ | `api/dictation-sync.js` (proxy Vercel), `dictation-apps-script.js` (Apps Script riêng) |
-| Test | Node: `dictation-check`, `dictation-parse`, `dictation-model`, `dictation-backend` (+ `test/helpers/dictation-backend.js`). Trình duyệt: `dictation-browser`, `dictation-sync-browser` |
+| Test | Node: `dictation-check`, `dictation-parse`, `dictation-transcript`, `dictation-model`, `dictation-backend` (+ `test/helpers/dictation-backend.js`). Trình duyệt: `dictation-browser`, `dictation-sync-browser` |
 
 ## 2. Mô hình dữ liệu
 
@@ -55,6 +55,7 @@ Snapshot `{ sentences, words }`. Bản ghi **không bao giờ bị xoá khỏi m
 - Không tách sau các từ viết tắt trong danh sách (Mr, Dr, etc, a.m.…), chữ cái viết tắt (U.S., e.g., J.) và số thập phân.
 - Giới hạn đã biết: "9 a.m. Please…" không bị tách (an toàn hơn tách nhầm).
 - Tối đa 500 câu mỗi bài, mỗi câu 1.000 ký tự.
+- Bài dạng **JSON** (kết quả của "Prompt chuyển transcript", mục 13) được nhận trước mọi quy tắc trên và **không tách lại**: mỗi phần tử là một câu. Xem mục 13.
 
 ## 5. Hợp nhất (dictationSyncMerge.js = các hàm `dict*` trong Apps Script)
 
@@ -194,3 +195,16 @@ Dùng chung cho **Dictation** (luyện câu, bấm từ, "Từ đã lưu"), **Li
 Cạnh nút "Sao chép prompt cho AI" có bộ chọn 4 mức độ khó **A1 | A2 | B1 | B2** (mặc định **A2**, lưu trên máy ở `vocabmaster_dictation_prompt_level`, không đồng bộ và không đưa vào bản sao `.json`). `src/utils/dictationAiPrompt.js` cung cấp `DICTATION_LEVELS`, `buildDictationAiPrompt(levelId)` (id lạ rơi về `A2`) và giữ `DICTATION_AI_PROMPT = buildDictationAiPrompt('A2')`. Nút "Sao chép prompt cho AI" chép đúng prompt của mức đang chọn và báo "Đã sao chép prompt.". Trình duyệt không cho chép (hoặc không có clipboard, ví dụ mở bằng http trên điện thoại) thì hiện ô chỉ đọc đã chọn sẵn để tự chép; đổi mức khi ô đang mở sẽ cập nhật nội dung ngay. Quy trình: Xuất Excel (mục 6) → gửi file kèm prompt này cho chatbot → dán khối kết quả `English sentence | Bản dịch tiếng Việt` vào "Nạp bài mới". App không gọi API AI và không tự kiểm tra câu mới có trùng câu cũ hay không.
 
 **Test:** `dictation-ai-prompt` (Node), `dictation-ai-prompt-browser`.
+
+## 13. Nạp bài nghe từ web khác (Nạp bài mới → "Prompt chuyển transcript", 01/12/2026 — mới sửa file, chưa commit/deploy)
+
+Mục đích: lấy transcript của bài nghe ở website khác, nghe lại bằng giọng đọc và cách ôn của app. Transcript copy thẳng thường lẫn tên người nói (`Dr Baker:`, `Hannah:`) và dấu ngập ngừng `...`, nếu dán trực tiếp thì cách tách câu ở mục 4 sinh "câu" chỉ có tên người nói hoặc mảnh câu bắt đầu bằng `...`. Vì vậy AI làm sạch và trả JSON, app đọc JSON đúng từng câu.
+
+- Quy trình: dán transcript vào ô "Nạp bài mới" → bấm **Prompt chuyển transcript** (`#dictation-copy-transcript-prompt`) → prompt được chép **kèm transcript đang có trong ô** (ô trống hoặc đang chứa JSON thì chép prompt với dòng `[Dán transcript vào đây]`) → dán vào chatbot → copy khối JSON AI trả về, dán đè vào ô → Thêm bài. Không có clipboard thì hiện ô chỉ đọc `#dictation-transcript-prompt` đã chọn sẵn.
+- Prompt: `dictationAiPrompt.js::buildTranscriptPrompt(transcript)`. Yêu cầu giữ nguyên lời được nói; bỏ tên người nói, tiêu đề, mốc thời gian, ghi chú [music]; giữ cụm được đọc lên như "Tip two:"; bỏ tiếng ậm ừ (mm, uh, um) và `...`; mỗi phần tử một câu hoàn chỉnh; kèm dịch tiếng Việt và tên bài.
+- Định dạng JSON: `{ "title": "…", "sentences": [ { "en": "…", "vi": "…" } ] }`. `dictationParse.js::parseLessonInput` còn nhận: mảng trần, chuỗi thay cho object, khóa `english`/`vietnamese`/`sentence`/`text`/`translation`, `items`/`lines` thay cho `sentences`, `{ "lessons": [một bài] }`, khối ```` ```json ```` có chữ thừa trước/sau, dấu phẩy thừa và nháy cong. JSON hỏng thì báo lỗi, không nạp như văn bản thường. Nhiều bài trong `lessons` thì báo lỗi (mỗi lần một bài).
+- Nhận diện JSON (`isJsonLessonInput`): ô bắt đầu bằng `{`, bằng `[` theo sau là `{`/`"`/`]`, có khối code chứa JSON, hoặc có khóa `"sentences"`/`"items"`/`"lines"`. Transcript thường như `[Music] Hello.` vẫn đọc như văn bản.
+- Tên bài: ô "Tên bài" nếu có nhập; nếu trống thì dùng `title` trong JSON (cắt còn 120 ký tự). Dòng xem trước ghi "JSON: Sẽ tạo N câu… Tên bài: “…”".
+- Không đổi mô hình dữ liệu, đồng bộ hay bản sao `.json`: bài tạo ra giống hệt bài dán tay. App vẫn không gọi API AI.
+
+**Test:** `dictation-transcript` (Node). Đã kiểm tra thêm bằng cách render `DictationLibrary` trong jsdom (dán transcript → chép prompt kèm transcript → dán JSON → Thêm bài; nhánh không có clipboard). **Chưa** có test trình duyệt Playwright cho nút mới, chưa thử trên chatbot thật.

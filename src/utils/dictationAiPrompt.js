@@ -67,6 +67,43 @@ Quy tắc:
 
 export const DICTATION_AI_PROMPT = buildDictationAiPrompt(DEFAULT_DICTATION_LEVEL);
 
+// ── "Prompt chuyển transcript" (Dictation → Thư viện bài → Nạp bài mới) ─────
+// The user copies a transcript from another listening site, sends it to a chatbot
+// with this prompt and pastes the JSON answer into "Nạp bài mới"
+// (read by parseLessonInput in dictationParse.js).
+
+export const TRANSCRIPT_PLACEHOLDER = '[Dán transcript vào đây]';
+
+export function buildTranscriptPrompt(transcript = '') {
+  const body = String(transcript ?? '').replace(/\r\n?/g, '\n').trim() || TRANSCRIPT_PLACEHOLDER;
+  return `Bạn là trợ lý soạn bài luyện nghe chép chính tả tiếng Anh. Phần <transcript> cuối tin nhắn là lời một bài nghe tôi copy từ website khác. Hãy chuyển nó thành JSON để app luyện chép chính tả của tôi đọc được: app đọc to từng câu bằng giọng máy, tôi nghe và gõ lại.
+
+Quy tắc:
+- Giữ NGUYÊN lời được nói trong transcript: không viết lại, không rút gọn, không sửa ngữ pháp, không thêm hay bớt ý, không đổi chính tả Anh – Mỹ. Chỉ sửa lỗi gõ hoặc ký tự rác hiển nhiên.
+- Bỏ những gì không được nói thành lời: tên người nói ở đầu lượt (ví dụ "Dr Baker:", "Host:", "Hannah:"), tiêu đề, số thứ tự, mốc thời gian, ghi chú như [music], (laughs).
+- Giữ các cụm thật sự được đọc lên dù có dấu hai chấm, ví dụ "Tip two: Don't think too much before bedtime."
+- Bỏ tiếng ậm ừ (mm, mmm, uh, um, er) và dấu ngập ngừng "..." vì giọng máy đọc không tự nhiên; ghép phần còn lại thành câu liền mạch, giữ đủ các từ có nghĩa.
+- Mỗi phần tử trong "sentences" là MỘT câu hoàn chỉnh, kết thúc bằng . ? hoặc ! như trong transcript. Không gộp nhiều câu vào một phần tử, không cắt một câu thành nhiều mảnh, giữ đúng thứ tự.
+- Câu dài hơn 1000 ký tự thì tách ở chỗ ngắt tự nhiên. Tối đa 500 câu.
+- "vi": bản dịch tiếng Việt tự nhiên, sát nghĩa, hợp ngữ cảnh hội thoại.
+- "title": tên bài ngắn gọn (dưới 120 ký tự), lấy theo tiêu đề transcript nếu có, nếu không thì tự đặt theo nội dung.
+
+Định dạng kết quả:
+- Trả lời trong MỘT khối code JSON duy nhất để tôi bấm copy, không giải thích thêm.
+- JSON hợp lệ: dùng dấu nháy kép thẳng ", không có dấu phẩy thừa, dấu " bên trong câu phải viết là \\".
+- Đúng cấu trúc sau:
+{
+  "title": "Tên bài",
+  "sentences": [
+    { "en": "English sentence.", "vi": "Bản dịch tiếng Việt." }
+  ]
+}
+
+<transcript>
+${body}
+</transcript>`;
+}
+
 export function readDictationPromptLevel() {
   try {
     const raw = globalThis.localStorage?.getItem(LS_DICTATION_PROMPT_LEVEL);

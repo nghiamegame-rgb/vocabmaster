@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, PlayCircle, Download, Upload, FileSpreadsheet, Copy } from 'lucide-react';
-import { parseLessonInput, MAX_TITLE_CHARS } from '../../utils/dictationParse';
+import { Plus, Trash2, PlayCircle, Download, Upload, FileSpreadsheet, Copy, Sparkles } from 'lucide-react';
+import { parseLessonInput, isJsonLessonInput, MAX_TITLE_CHARS } from '../../utils/dictationParse';
 import { lessonProgress } from '../../utils/dictationModel';
 import { downloadDictationWorkbook } from '../../utils/dictationExport';
 import {
   DICTATION_LEVELS,
   buildDictationAiPrompt,
+  buildTranscriptPrompt,
   readDictationPromptLevel,
   writeDictationPromptLevel,
 } from '../../utils/dictationAiPrompt';
@@ -22,12 +23,35 @@ export default function DictationLibrary({ store, onPractice }) {
   const currentPrompt = useMemo(() => buildDictationAiPrompt(promptLevel), [promptLevel]);
   const [promptCopy, setPromptCopy] = useState(null);
   const promptRef = useRef(null);
+  // "Prompt chuyển transcript": null or { copied, withTranscript, text }.
+  const [transcriptCopy, setTranscriptCopy] = useState(null);
+  const transcriptPromptRef = useRef(null);
+  const isJson = useMemo(() => isJsonLessonInput(text), [text]);
 
   useEffect(() => {
     if (!promptCopy || promptCopy.copied) return;
     promptRef.current?.focus();
     promptRef.current?.setSelectionRange(0, promptRef.current.value.length);
   }, [promptCopy]);
+
+  useEffect(() => {
+    if (!transcriptCopy || transcriptCopy.copied) return;
+    transcriptPromptRef.current?.focus();
+    transcriptPromptRef.current?.setSelectionRange(0, transcriptPromptRef.current.value.length);
+  }, [transcriptCopy]);
+
+  /** Copies the transcript prompt, with the transcript in the box when there is one. */
+  async function copyTranscriptPrompt() {
+    const transcript = isJson ? '' : text.trim();
+    const prompt = buildTranscriptPrompt(transcript);
+    const withTranscript = Boolean(transcript);
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setTranscriptCopy({ copied: true, withTranscript, text: prompt });
+    } catch {
+      setTranscriptCopy({ copied: false, withTranscript, text: prompt }); // copy by hand
+    }
+  }
 
   function selectPromptLevel(levelId) {
     const saved = writeDictationPromptLevel(levelId);
@@ -47,10 +71,10 @@ export default function DictationLibrary({ store, onPractice }) {
   function addLesson() {
     if (!parsed.items.length) { setMessage('Hãy dán ít nhất một câu.'); return; }
     if (parsed.errors.length) { setMessage(parsed.errors[0]); return; }
-    const result = store.addLesson(title, parsed.items);
+    const result = store.addLesson(title.trim() || parsed.title || '', parsed.items);
     if (!result.ok) { setMessage(result.error); return; }
     setMessage(`Đã tạo bài “${result.title}” với ${result.count} câu.`);
-    setTitle(''); setText('');
+    setTitle(''); setText(''); setTranscriptCopy(null);
   }
 
   async function importFile(file) {
@@ -71,7 +95,7 @@ export default function DictationLibrary({ store, onPractice }) {
         />
         <textarea
           id="dictation-lesson-text" value={text} onChange={e => setText(e.target.value)} rows={7}
-          placeholder={'Mỗi dòng một câu. Có thể kèm bản dịch: English | Tiếng Việt\nHoặc dán cả đoạn văn, app tự tách câu ở . ? !'}
+          placeholder={'Mỗi dòng một câu. Có thể kèm bản dịch: English | Tiếng Việt\nHoặc dán cả đoạn văn, app tự tách câu ở . ? !\nHoặc dán khối JSON mà AI trả về từ “Prompt chuyển transcript”.'}
           aria-label="Nội dung bài"
           className="w-full vm-input rounded-xl px-3 py-2 text-sm resize-y"
         />
@@ -79,10 +103,31 @@ export default function DictationLibrary({ store, onPractice }) {
           <button id="dictation-add-lesson" type="button" onClick={addLesson} disabled={!parsed.items.length} className="vm-btn vm-btn-primary flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold disabled:opacity-50">
             <Plus size={15} /> Thêm bài
           </button>
+          <button id="dictation-copy-transcript-prompt" type="button" onClick={copyTranscriptPrompt} title="Dán transcript vào ô trên rồi bấm: prompt được sao chép kèm transcript" className="vm-btn flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-[var(--sb-plum-soft)] border border-[var(--sb-ink)] text-[var(--sb-plum-text)] hover:bg-[var(--sb-ochre-soft)]">
+            <Sparkles size={14} /> Prompt chuyển transcript
+          </button>
           <span id="dictation-parse-preview" className="text-xs text-[var(--sb-ink-soft)]">
-            {parsed.items.length ? `Sẽ tạo ${parsed.items.length} câu${parsed.items.some(i => i.vietnamese) ? `, ${parsed.items.filter(i => i.vietnamese).length} câu có bản dịch` : ''}.` : 'Chưa có câu nào.'}
+            {parsed.items.length ? `${isJson ? 'JSON: ' : ''}Sẽ tạo ${parsed.items.length} câu${parsed.items.some(i => i.vietnamese) ? `, ${parsed.items.filter(i => i.vietnamese).length} câu có bản dịch` : ''}.` : 'Chưa có câu nào.'}
+            {parsed.title && !title.trim() && <> Tên bài: “{parsed.title}”.</>}
           </span>
         </div>
+        <p className="text-[11px] text-[var(--sb-ink-soft)]">Bài từ web khác: dán transcript vào ô → bấm “Prompt chuyển transcript” → dán vào chatbot → copy khối JSON AI trả về, dán đè vào ô này → Thêm bài.</p>
+        {transcriptCopy?.copied && (
+          <p id="dictation-transcript-prompt-copied" role="status" className="text-sm font-semibold text-[var(--sb-forest-text)]">
+            {transcriptCopy.withTranscript
+              ? 'Đã sao chép prompt kèm transcript trong ô. Dán vào chatbot, rồi dán khối JSON AI trả về đè vào ô này.'
+              : 'Đã sao chép prompt. Dán vào chatbot, thay dòng “[Dán transcript vào đây]” bằng transcript, rồi dán khối JSON AI trả về vào ô này.'}
+          </p>
+        )}
+        {transcriptCopy && !transcriptCopy.copied && (
+          <label className="block space-y-1">
+            <span role="status" className="block text-xs font-medium text-[var(--sb-ochre-text)]">Trình duyệt không cho sao chép tự động. Prompt dưới đây đã được chọn sẵn, bạn hãy tự sao chép (Ctrl+C, hoặc nhấn giữ rồi chọn Sao chép).</span>
+            <textarea
+              id="dictation-transcript-prompt" ref={transcriptPromptRef} readOnly rows={10} value={transcriptCopy.text}
+              className="w-full vm-input rounded-xl px-3 py-2 text-xs resize-y"
+            />
+          </label>
+        )}
         {parsed.errors.length > 0 && <ul className="text-xs font-medium text-[var(--sb-ochre-text)] list-disc pl-5">{parsed.errors.slice(0, 3).map(e => <li key={e}>{e}</li>)}</ul>}
         {parsed.items.length > 0 && (
           <ol className="text-xs text-[var(--sb-ink)] list-decimal pl-5 space-y-0.5 max-h-32 overflow-auto">
