@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   practiceFilterOptions, filterPracticeWords, createWordPicker, buildWordRound, isTypedWord,
-  MAX_CHOICES,
+  MAX_CHOICES, GROUP_SIZE, GROUP_PASSES, MAX_APPEARANCES,
 } from '../src/utils/dictationPractice.js';
 import { emptyDictationData, addLesson, saveWord, unsaveWord, recordWordListen } from '../src/utils/dictationModel.js';
 import { liveRecords, listenTotals, mergeDictationData, validateDictationData } from '../src/utils/dictationSyncMerge.js';
@@ -138,4 +138,67 @@ test('answers update only that word’s listen counters, and survive sync mergin
   assert.equal(validateDictationData(merged), '', 'same data shape as before (Sheet unchanged)');
   // Removed words leave the practice source.
   assert.deepEqual(ids(live(unsaveWord(merged, 'alpha', 9000))), ['bravo']);
+});
+
+test('big list: groups of 25, each word heard 3 times before the next group, whole list covered', () => {
+  const words = Array.from({ length: 90 }, (_, i) => word(`w${i}`));
+  const picker = createWordPicker();
+  let previous = null;
+  const asked = [];
+  const perGroup = GROUP_SIZE * GROUP_PASSES;
+  for (let i = 0; i < perGroup * 4; i++) { previous = picker.next(words, previous).id; asked.push(previous); }
+  assert.ok(asked.every((id, i) => i === 0 || id !== asked[i - 1]), 'never twice in a row');
+  const seen = new Set();
+  for (let g = 0; g < 3; g++) {
+    const chunk = asked.slice(g * perGroup, (g + 1) * perGroup);
+    const counts = {};
+    chunk.forEach(id => { counts[id] = (counts[id] || 0) + 1; });
+    assert.equal(Object.keys(counts).length, GROUP_SIZE, `group ${g + 1} has ${GROUP_SIZE} words`);
+    assert.ok(Object.values(counts).every(c => c === GROUP_PASSES), `group ${g + 1}: each word ${GROUP_PASSES} times`);
+    Object.keys(counts).forEach(id => { assert.ok(!seen.has(id), 'no word repeated across groups in one cycle'); seen.add(id); });
+  }
+  // Group 4 finishes the 90 words (15 left) and tops up from a new cycle.
+  const last = new Set(asked.slice(3 * perGroup));
+  assert.equal(last.size, GROUP_SIZE);
+  words.forEach(w => assert.ok(seen.has(w.id) || last.has(w.id), `${w.id} covered`));
+  // A word stays in the group for its passes: it comes back within about two group passes.
+  const first = asked.slice(0, perGroup);
+  const id0 = first[0];
+  const positions = first.map((id, i) => (id === id0 ? i : -1)).filter(i => i >= 0);
+  assert.ok(positions[1] - positions[0] < GROUP_SIZE * 2);
+});
+
+test('a word heard wrong comes back soon and more often (capped)', () => {
+  const words = Array.from({ length: 40 }, (_, i) => word(`w${i}`));
+  const picker = createWordPicker();
+  let previous = picker.next(words, null).id;
+  const target = previous;
+  picker.record(target, false);
+  const after = [];
+  for (let i = 0; i < 6; i++) { previous = picker.next(words, previous).id; after.push(previous); }
+  assert.ok(after.includes(target), `wrong word back within 6 picks: ${after}`);
+  // Keep answering it wrong: it is asked more than 3 times but never above the cap.
+  let count = 1 + after.filter(id => id === target).length;
+  for (let i = 0; i < GROUP_SIZE * MAX_APPEARANCES; i++) {
+    const w = picker.next(words, previous); previous = w.id;
+    if (w.id === target) { count += 1; picker.record(target, false); }
+    if (picker.status().group > 1) break;
+  }
+  assert.ok(count > GROUP_PASSES, `asked ${count} times`);
+  assert.ok(count <= MAX_APPEARANCES, `capped: ${count}`);
+});
+
+test('words leaving the pool leave the group; status counts the group', () => {
+  const words = Array.from({ length: 30 }, (_, i) => word(`w${i}`));
+  const picker = createWordPicker();
+  picker.next(words, null);
+  const st = picker.status();
+  assert.deepEqual([st.group, st.groups, st.size, st.done], [1, 2, GROUP_SIZE, 0]);
+  const narrow = words.slice(0, 2);
+  let previous = null;
+  for (let i = 0; i < 10; i++) {
+    const w = picker.next(narrow, previous);
+    assert.ok(narrow.some(n => n.id === w.id));
+    previous = w.id;
+  }
 });

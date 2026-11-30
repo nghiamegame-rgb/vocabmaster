@@ -24,13 +24,38 @@ export function filterPracticeWords(words, { wrongOnly = false, newOnly = false 
     && (!newOnly || neverPractised(word)));
 }
 
+/** Words studied together before moving on (smaller pools use every word). */
+export const GROUP_SIZE = 25;
+/** Times each word of a group is heard before the group is finished. */
+export const GROUP_PASSES = 3;
+/** Extra times a word comes back after it is heard wrong… */
+export const WRONG_EXTRA = 2;
+/** …but never more than this many times in one group. */
+export const MAX_APPEARANCES = 6;
+/** A word heard wrong comes back after about this many other words. */
+export const WRONG_GAP = 3;
+
 /**
- * Chooses the word to ask: a shuffled bag, so every word of the pool comes once
- * before any repeats, and never the same word twice in a row (pool of 2+).
- * `nextKey()` numbers the rounds.
+ * Chooses the word to ask, in small groups so a word is heard again within a few
+ * minutes instead of once per whole list:
+ *  - a group holds up to GROUP_SIZE words of the pool; each is asked GROUP_PASSES
+ *    times, one shuffled pass after another;
+ *  - `record(id, false)` (heard wrong) adds WRONG_EXTRA more times (max
+ *    MAX_APPEARANCES) and brings the word back after ~WRONG_GAP other words;
+ *  - when every word of the group is done, the next group takes words not yet
+ *    studied in this cycle, so the whole pool is still covered in turn;
+ *  - never the same word twice in a row (pool of 2+).
+ * Words that leave the pool (filters, sync) leave the group at once.
+ * `nextKey()` numbers the rounds; `status()` describes the current group.
  */
-export function createWordPicker(random = Math.random) {
-  let bag = [];
+export function createWordPicker(random = Math.random, {
+  groupSize = GROUP_SIZE, passes = GROUP_PASSES,
+} = {}) {
+  let cycle = [];            // ids waiting for a later group in this cycle
+  const group = new Map();   // id -> { seen, need }
+  let queue = [];            // order of the current pass
+  let groupNo = 0;
+  let poolSize = 0;
   let rounds = 0;
   const mix = list => {
     const a = [...list];
@@ -40,18 +65,62 @@ export function createWordPicker(random = Math.random) {
     }
     return a;
   };
+  const pending = () => [...group].filter(([, e]) => e.seen < e.need).map(([id]) => id);
+
+  function startGroup(allIds) {
+    group.clear();
+    queue = [];
+    if (!cycle.length) cycle = mix(allIds);
+    const take = cycle.splice(0, groupSize);
+    if (take.length < groupSize && take.length < allIds.length) {
+      // End of the cycle: fill the group from a fresh cycle, without doubles.
+      cycle = mix(allIds.filter(id => !take.includes(id)));
+      take.push(...cycle.splice(0, groupSize - take.length));
+    }
+    take.forEach(id => group.set(id, { seen: 0, need: passes }));
+    groupNo += 1;
+  }
+
   return {
     next(pool, previousId = null) {
       if (!pool.length) return null;
       const byId = new Map(pool.map(word => [word.id, word]));
-      bag = bag.filter(id => byId.has(id));
-      if (!bag.length) bag = mix([...byId.keys()]);
-      if (bag[0] === previousId && byId.size > 1) {
-        // Move the repeat to the back; refill first when it is the only one left.
-        if (bag.length === 1) bag.push(...mix([...byId.keys()].filter(id => id !== previousId)));
-        bag.push(bag.shift());
+      poolSize = byId.size;
+      for (const id of [...group.keys()]) if (!byId.has(id)) group.delete(id);
+      cycle = cycle.filter(id => byId.has(id));
+      if (!pending().length) startGroup([...byId.keys()]);
+
+      const open = new Set(pending());
+      queue = queue.filter(id => open.has(id));
+      if (!queue.length) queue = mix([...open]);
+      if (queue[0] === previousId && open.size > 1) {
+        const other = queue.findIndex(id => id !== previousId);
+        if (other > 0) [queue[0], queue[other]] = [queue[other], queue[0]];
+        else queue.unshift(mix([...open].filter(id => id !== previousId))[0]);
       }
-      return byId.get(bag.shift());
+      const id = queue.shift();
+      group.get(id).seen += 1;
+      return byId.get(id);
+    },
+    /** Tell the picker how the word was answered, so wrong words come back sooner. */
+    record(id, isCorrect) {
+      const entry = group.get(id);
+      if (!entry || isCorrect) return;
+      entry.need = Math.min(Math.max(entry.need, entry.seen + WRONG_EXTRA), MAX_APPEARANCES);
+      if (entry.seen >= entry.need) return;
+      queue = queue.filter(q => q !== id);
+      queue.splice(Math.min(WRONG_GAP, queue.length), 0, id);
+    },
+    /** Current group: number, total groups in the pool, words in it, words finished. */
+    status() {
+      const size = group.size;
+      const groups = Math.max(1, Math.ceil(poolSize / groupSize));
+      return {
+        group: groupNo ? ((groupNo - 1) % groups) + 1 : 0,
+        groups,
+        size,
+        done: size - pending().length,
+      };
     },
     nextKey() { rounds += 1; return rounds; },
   };

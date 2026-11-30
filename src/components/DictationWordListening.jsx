@@ -3,7 +3,7 @@ import { Volume2, ChevronRight, RotateCcw, CheckCircle2, XCircle, AlertCircle } 
 import { speakWithSettings } from '../utils/voiceSpeech';
 import { normalizeWord } from '../utils/dictationCheck';
 import { listenTotals } from '../utils/dictationSyncMerge';
-import { shuffle } from '../utils/wordSelection';
+import { createWordPicker } from '../utils/dictationPractice';
 
 /**
  * Listening → source "Từ chép chính tả": hear ONE saved Dictation word, type it.
@@ -22,7 +22,7 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
   const [typed, setTyped] = useState('');
   const [answer, setAnswer] = useState(null); // null | 'correct' | 'wrong'
   const [playCount, setPlayCount] = useState(0);
-  const bagRef = useRef([]);
+  const [picker] = useState(() => createWordPicker());
   const lastRef = useRef(null);
   const audioRef = useRef(null);
   const advanceRef = useRef(null);
@@ -33,21 +33,15 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
   const nextWord = useCallback(() => {
     clearTimeout(advanceRef.current);
     if (!pool.length) { setCurrentId(null); return; }
-    const ids = pool.map(w => w.id);
-    bagRef.current = bagRef.current.filter(id => ids.includes(id));
-    if (!bagRef.current.length) {
-      bagRef.current = shuffle(ids);
-      // Avoid hearing the same word twice in a row when the bag refills.
-      if (bagRef.current.length > 1 && bagRef.current[0] === lastRef.current) bagRef.current.push(bagRef.current.shift());
-    }
-    const id = bagRef.current.shift();
+    // Groups of ~25 words, each heard several times (wrong ones more) before the next group.
+    const id = picker.next(pool, lastRef.current).id;
     lastRef.current = id;
     setCurrentId(id);
     setRound(r => r + 1);
     setTyped('');
     setAnswer(null);
     setPlayCount(0);
-  }, [pool]);
+  }, [pool, picker]);
 
   // New pool (filter changed, word saved/removed elsewhere): keep the current word if still there.
   useEffect(() => {
@@ -80,6 +74,7 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
     if (!value.trim()) return;
     const ok = normalizeWord(value) === current.id;
     setAnswer(ok ? 'correct' : 'wrong');
+    picker.record(current.id, ok);
     store.recordWordListen(current.id, ok);
     onResult(ok);
     if (ok) advanceRef.current = setTimeout(nextWord, 1500);
@@ -155,7 +150,7 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
           {answer ? <><ChevronRight size={16} /> Từ tiếp</> : <><RotateCcw size={16} /> Bỏ qua</>}
         </button>
         <span className="text-xs text-[var(--sb-ink-soft)]">
-          Từ này: nghe đúng {totals.correct} · sai {totals.wrong} · <span className="text-[var(--sb-ink-soft)]">{pool.length} từ trong nhóm</span>
+          Từ này: nghe đúng {totals.correct} · sai {totals.wrong} · <span className="text-[var(--sb-ink-soft)]">{(() => { const g = picker.status(); return `Nhóm ${g.group}${g.groups > 1 ? `/${g.groups}` : ''} · xong ${g.done}/${g.size} · ${pool.length} từ`; })()}</span>
         </span>
       </div>
     </div>

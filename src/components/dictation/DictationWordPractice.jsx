@@ -79,7 +79,10 @@ export default function DictationWordPractice({ store }) {
     textOf: word => word.word,
     isTypedMatch: isTypedWord,
     voiceKey: 'dictword-list',
-    onAnswer: (word, isCorrect) => store.recordWordListen(word.id, isCorrect),
+    onAnswer: (word, isCorrect) => {
+      picker.record(word.id, isCorrect);
+      store.recordWordListen(word.id, isCorrect);
+    },
     autoFocusInput,
     inputRef,
   });
@@ -170,7 +173,14 @@ export default function DictationWordPractice({ store }) {
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
-            <span className="text-xs text-[var(--sb-ink-soft)]">{pool.length} in pool</span>
+            {(() => {
+              const s = picker.status();
+              return (
+                <span id="dictation-practice-group" className="text-xs text-[var(--sb-ink-soft)]">
+                  Nhóm {s.group}{s.groups > 1 ? `/${s.groups}` : ''} · xong {s.done}/{s.size} từ · {pool.length} từ tất cả
+                </span>
+              );
+            })()}
           </div>
         </>
       )}
