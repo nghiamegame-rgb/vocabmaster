@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   practiceFilterOptions, filterPracticeWords, createWordPicker, buildWordRound, isTypedWord,
+  maskWord, DICTATION_WORDS_MASKED_KEY, parseDictationWordsMasked, readDictationWordsMasked, writeDictationWordsMasked,
   MAX_CHOICES, GROUP_SIZE, GROUP_PASSES, MAX_APPEARANCES,
 } from '../src/utils/dictationPractice.js';
 import { emptyDictationData, addLesson, saveWord, unsaveWord, recordWordListen } from '../src/utils/dictationModel.js';
@@ -201,4 +202,62 @@ test('words leaving the pool leave the group; status counts the group', () => {
     assert.ok(narrow.some(n => n.id === w.id));
     previous = w.id;
   }
+});
+
+test('maskWord: keeps first/last letter of runs ≥ 3, preserves ≤ 2 letters, punctuation, Vietnamese & Unicode', () => {
+  assert.equal(maskWord('problem'), 'p•••••m');
+  assert.equal(maskWord('customer'), 'c••••••r');
+  assert.equal(maskWord('the'), 't•e');
+  assert.equal(maskWord('go'), 'go');
+  assert.equal(maskWord('a'), 'a');
+  assert.equal(maskWord('ice-cream'), 'i•e-c•••m');
+  assert.equal(maskWord("don't"), "d•n't");
+  assert.equal(maskWord(''), '');
+  assert.equal(maskWord(null), '');
+  assert.equal(maskWord(undefined), '');
+  assert.equal(maskWord('  go to bed!  '), '  go to b•d!  ');
+  assert.equal(maskWord('U.S.A.'), 'U.S.A.');
+  // Vietnamese accented letters (NFC and NFD) and multi-byte / astral Unicode letters.
+  assert.equal(maskWord('tiếng Việt'), 't•••g V••t');
+  assert.equal(maskWord('cà phê'), 'cà p•ê');
+  assert.equal(maskWord('đường'), 'đ•••g');
+  assert.equal(maskWord('tiếng'.normalize('NFD')), 't•••g');
+  assert.equal(maskWord('phê'.normalize('NFD')), `p•${'ê'.normalize('NFD')}`);
+  assert.equal(maskWord('𝐀𝐁𝐂𝐃'), '𝐀••𝐃');
+});
+
+test('words-masked preference: default off, parses only on/off, survives garbage and throwing storage', () => {
+  const mem = (initial = {}) => {
+    const map = new Map(Object.entries(initial));
+    return {
+      getItem: k => (map.has(k) ? map.get(k) : null),
+      setItem: (k, v) => { map.set(k, String(v)); },
+      dump: () => Object.fromEntries(map),
+    };
+  };
+  const broken = {
+    getItem() { throw new Error('denied'); },
+    setItem() { throw new Error('quota'); },
+  };
+  assert.equal(DICTATION_WORDS_MASKED_KEY, 'vocabmaster_dictation_words_masked');
+  assert.equal(parseDictationWordsMasked('on'), true);
+  assert.equal(parseDictationWordsMasked('off'), false);
+  for (const junk of [null, undefined, '', 'ON', 'true', '1', 'yes', '{}']) {
+    assert.equal(parseDictationWordsMasked(junk), null, String(junk));
+  }
+  assert.equal(readDictationWordsMasked(mem()), false);
+  assert.equal(readDictationWordsMasked(mem({ [DICTATION_WORDS_MASKED_KEY]: 'on' })), true);
+  assert.equal(readDictationWordsMasked(mem({ [DICTATION_WORDS_MASKED_KEY]: 'off' })), false);
+  assert.equal(readDictationWordsMasked(mem({ [DICTATION_WORDS_MASKED_KEY]: 'garbage' })), false);
+  assert.equal(readDictationWordsMasked(broken), false);
+  assert.equal(readDictationWordsMasked(null), false);
+
+  const s = mem({ vocabmaster_dictation_data: '{}' });
+  assert.equal(writeDictationWordsMasked(s, true), true);
+  assert.deepEqual(s.dump(), { vocabmaster_dictation_data: '{}', [DICTATION_WORDS_MASKED_KEY]: 'on' });
+  assert.equal(readDictationWordsMasked(s), true);
+  assert.equal(writeDictationWordsMasked(s, false), true);
+  assert.equal(s.dump()[DICTATION_WORDS_MASKED_KEY], 'off');
+  assert.equal(writeDictationWordsMasked(broken, true), false);
+  assert.equal(writeDictationWordsMasked(null, true), false);
 });

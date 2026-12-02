@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, CheckCircle2, Star, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
 import {
   StatsBar, AutoFocusToggle, PromptCard, AnswerFeedback, AnswerGrid, SkipButton,
 } from '../listening/ListeningParts';
+import { safeLocalStorage } from '../../utils/listeningPrefs';
 import {
-  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, practiceFilterOptions, wordLevel,
+  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, maskWord,
+  practiceFilterOptions, readDictationWordsMasked, wordLevel, writeDictationWordsMasked,
 } from '../../utils/dictationPractice';
 
 /** Long words get smaller text so they rarely have to break on narrow phones. */
 const choiceSize = text => (text.length > 14 ? 'text-sm sm:text-xl' : text.length > 9 ? 'text-base sm:text-2xl' : 'text-xl sm:text-3xl');
 
 /** Answer choice without a picture: just the word, large and easy to tap. */
-function WordChoice({ word, state, onClick, index }) {
+function WordChoice({ word, state, onClick, masked, index }) {
+  const label = masked ? maskWord(word.word) : word.word;
   return (
     <button
-      type="button" id={`dictation-card-${index}`} data-state={state} aria-label={`Choose ${word.word}`}
+      type="button" id={`dictation-card-${index}`} data-state={state} aria-label={`Choose ${label}`}
       onClick={() => onClick(word)} disabled={state !== 'idle'}
       className={`vm-card relative overflow-hidden rounded-2xl border-2 min-h-[96px] sm:min-h-[128px] px-2 sm:px-3 py-7 flex items-center justify-center text-center min-w-0
         ${state === 'idle' ? 'vm-card-interactive cursor-pointer active:scale-95' : 'cursor-default'}
@@ -27,7 +30,7 @@ function WordChoice({ word, state, onClick, index }) {
         <span aria-hidden="true" className={`absolute inset-0 rounded-[inherit] border-2 vm-scale-in ${state === 'correct'
           ? 'border-[var(--sb-forest)] bg-[var(--sb-forest-soft)]' : 'border-[var(--sb-berry)] bg-[var(--sb-berry-soft)]'}`} />
       )}
-      <span lang="en" className={`relative min-w-0 font-bold text-[var(--sb-ink)] hyphens-auto [overflow-wrap:anywhere] ${choiceSize(word.word)}`}>{word.word}</span>
+      <span lang="en" className={`relative min-w-0 font-bold text-[var(--sb-ink)] hyphens-auto [overflow-wrap:anywhere] ${choiceSize(word.word)}`}>{label}</span>
       {state === 'correct' && <CheckCircle2 size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-forest-text)]" />}
       {state === 'wrong' && <XCircle size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-berry-text)]" />}
     </button>
@@ -125,8 +128,17 @@ export default function DictationWordPractice({ store }) {
   const [level, setLevel] = useState(null);
   const [hardOnly, setHardOnly] = useState(false);
   const [picker] = useState(() => createWordPicker());
+  const [wordsMasked, setWordsMasked] = useState(() => readDictationWordsMasked(safeLocalStorage()));
   const [autoFocusInput, toggleAutoFocus] = useAutoFocusPref();
   const inputRef = useRef(null);
+
+  function toggleWordsMasked() {
+    setWordsMasked(prev => {
+      const next = !prev;
+      writeDictationWordsMasked(safeLocalStorage(), next);
+      return next;
+    });
+  }
 
   const options = practiceFilterOptions(words);
   const pool = filterPracticeWords(words, { wrongOnly, newOnly, level, hardOnly });
@@ -243,16 +255,36 @@ export default function DictationWordPractice({ store }) {
 
           <AnswerGrid>
             {round.cards.map((word, idx) => (
-              <WordChoice key={word.id} word={word} state={game.cardState(word)} onClick={game.handleCardClick} index={idx} />
+              <WordChoice
+                key={word.id} word={word} state={game.cardState(word)} onClick={game.handleCardClick}
+                masked={wordsMasked && !answered} index={idx}
+              />
             ))}
           </AnswerGrid>
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+              <button
+                id="dictation-practice-mask-toggle"
+                type="button"
+                onClick={toggleWordsMasked}
+                aria-pressed={wordsMasked}
+                title={wordsMasked ? 'Hiện đủ chữ trên các khung đáp án' : 'Ẩn chữ giữa trên các khung đáp án'}
+                className={`vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold border ${
+                  wordsMasked
+                    ? 'bg-[var(--sb-terracotta-soft)] border-[var(--sb-ink)] text-[var(--sb-terracotta-text)] hover:bg-[var(--sb-ochre-soft)]'
+                    : 'bg-[var(--sb-paper-card)] border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)]'
+                }`}
+              >
+                {wordsMasked ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                <span>{wordsMasked ? 'Hiện chữ' : 'Ẩn chữ'}</span>
+              </button>
+            </div>
             {(() => {
               const s = picker.status();
               return (
-                <span id="dictation-practice-group" className="text-xs text-[var(--sb-ink-soft)]">
+                <span id="dictation-practice-group" className="text-xs font-semibold text-[var(--sb-ink-soft)]">
                   Nhóm {s.group}{s.groups > 1 ? `/${s.groups}` : ''} · xong {s.done}/{s.size} từ · {pool.length} từ tất cả
                 </span>
               );
