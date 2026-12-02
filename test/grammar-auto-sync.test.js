@@ -417,12 +417,17 @@ test('push failure keeps pending and a manual retry fetches before uploading', a
   await h.settle();
   h.state.updateNotes('q1', 'saved locally');
   await h.tick();
+  // A network failure is transient: three waits (each followed by GET + resend), then an error.
+  for (let i = 0; i < 3; i++) { assert.equal(h.state.syncStatus, 'syncing'); await h.tick(); }
+  assert.equal(h.posts.length, 4);
   assert.equal(h.state.hasPending, true);
   assert.equal(h.state.syncStatus, 'error');
+  assert.match(h.state.syncError, /Mất kết nối/);
   failed = false;
+  const gets = h.gets.length;
   await h.state.syncFromCloud();
   await h.tick();
-  assert.equal(h.gets.length, 2);
+  assert.equal(h.gets.length, gets + 1);
   assert.equal(h.state.hasPending, false);
 });
 
@@ -581,11 +586,26 @@ test('deleting a sentence leaves a tombstone that survives a stale cloud copy', 
 // Fake Apps Script with the real CAS rule (expectedRevision must equal the
 // server revision; a write bumps it by one). `lose` simulates a response that
 // never reaches the browser although the write was committed (e.g. a timeout page).
+// `plan` scripts the next replies: 'busy' (503, nothing written), 'late' (written,
+// but the proxy gave up after 25 s: 502 proxy_failed); then normal replies.
 function casServer(questions) {
-  const server = { revision: 3, savedQuestions: questions, reviewProgress: {}, lose: false, writes: 0 };
-  server.get = () => cloud(structuredClone(server.savedQuestions), server.revision, structuredClone(server.reviewProgress));
+  const server = { revision: 3, savedQuestions: questions, reviewProgress: {}, lose: false, writes: 0, plan: [], getPlan: [], log: [] };
+  server.get = (url, report) => {
+    server.log.push('GET');
+    if (server.getPlan.shift() === 'busy') { report?.({ error: 'busy', message: 'HTTP 503' }); return null; }
+    return cloud(structuredClone(server.savedQuestions), server.revision, structuredClone(server.reviewProgress));
+  };
   server.post = p => {
+    const mode = server.plan.shift();
+    server.log.push(`POST:${mode || 'ok'}`);
+    if (mode === 'busy') return { ok: false, error: 'busy', message: 'Server is busy processing another request.' };
     if (p.expectedRevision !== server.revision) return { ok: false, error: 'conflict', serverRevision: server.revision };
+    if (mode === 'late') {
+      Object.assign(server, { savedQuestions: structuredClone(p.savedQuestions), reviewProgress: structuredClone(p.reviewProgress) });
+      server.revision++;
+      server.writes++;
+      return { ok: false, error: 'proxy_failed', message: 'Server error (HTTP 502)' };
+    }
     Object.assign(server, { savedQuestions: structuredClone(p.savedQuestions), reviewProgress: structuredClone(p.reviewProgress) });
     server.revision++;
     server.writes++;
@@ -620,9 +640,9 @@ test('a lost acknowledgement shows the real error, then the next push recovers w
   await h.settle();
   server.lose = true;
   h.state.recordReview('q1', true);
-  await h.tick();
-  assert.equal(server.writes, 1); // committed on the server...
-  assert.equal(h.state.syncStatus, 'error'); // ...but the browser never saw the reply
+  for (let i = 0; i < 4; i++) await h.tick(); // first push + three bounded retries
+  assert.equal(server.writes, 4); // committed on the server every time...
+  assert.equal(h.state.syncStatus, 'error'); // ...but the browser never saw a reply
   assert.match(h.state.syncError, /invalid_response/);
   assert.match(h.state.syncError, /HTTP 504/);
   server.lose = false;
@@ -639,4 +659,66 @@ test('a failed download reports its reason instead of a bare error', async () =>
   await h.settle();
   assert.equal(h.state.syncStatus, 'error');
   assert.match(h.state.syncError, /busy/);
+});
+
+test('503/502 interleaved with late writes while clicking "Đã hiểu": waits, GETs before each resend, loses nothing', async () => {
+  const server = casServer([question('q1'), question('q2'), question('q3')]);
+  const h = harness({ fetchCloud: server.get, pushCloud: server.post });
+  await h.settle();
+  server.plan = ['late', 'busy']; // with the busy GET: three failures in a row (the retry budget)
+  server.getPlan = [undefined, 'busy']; // the second GET also meets a busy server
+  h.state.recordReview('q1', true);
+  await h.tick(); // debounce -> POST late (written, 502)
+  assert.equal(h.state.syncStatus, 'syncing');
+  assert.match(h.state.syncError, /quá chậm/);
+  h.state.recordReview('q2', false); // clicked while waiting
+  h.state.updateUnderlines(textKey('q2 _____'), 0, 2, 'yellow');
+  for (let i = 0; i < 6 && h.state.syncStatus !== 'ok'; i++) {
+    h.state.recordReview('q3', true); // keep clicking
+    assert.notEqual(h.state.syncStatus, 'error');
+    await h.tick();
+  }
+  await h.tick();
+  assert.equal(h.state.syncStatus, 'ok');
+  assert.equal(h.state.syncError, '');
+  assert.equal(h.state.hasPending, false);
+  // Every resend after a failure was preceded by a GET; no CAS conflict happened.
+  const posts = server.log.map((entry, i) => [entry, server.log[i - 1]]).filter(([entry]) => entry.startsWith('POST')).slice(1);
+  assert.ok(posts.every(([, before]) => before === 'GET'), server.log.join(' '));
+  assert.ok(h.posts.every(p => p.expectedRevision <= server.revision));
+  // Nothing lost: server and local copies agree with every click.
+  assert.equal(server.reviewProgress.q1.level, 2);
+  assert.equal(server.reviewProgress.q2.wrongCount, 1);
+  assert.equal(server.reviewProgress.q3.totalReviews, h.state.reviewProgress.q3.totalReviews);
+  assert.equal(JSON.stringify(server.reviewProgress), JSON.stringify(h.state.reviewProgress));
+  assert.equal(server.savedQuestions.length, 3);
+});
+
+test('a server that stays busy ends in a friendly error, keeping every local change pending', async () => {
+  const server = casServer([question('q1')]);
+  const h = harness({ fetchCloud: server.get, pushCloud: server.post });
+  await h.settle();
+  server.plan = Array(10).fill('busy');
+  h.state.recordReview('q1', true);
+  for (let i = 0; i < 5; i++) await h.tick();
+  assert.equal(h.state.syncStatus, 'error');
+  assert.match(h.state.syncError, /^Máy chủ Google đang bận/);
+  assert.equal(server.log.filter(entry => entry.startsWith('POST')).length, 4); // bounded
+  assert.equal(h.state.hasPending, true);
+  assert.equal(h.state.reviewProgress.q1.level, 2);
+  assert.equal(server.writes, 0);
+});
+
+test('one request at a time to the shared Apps Script: a GET never starts while a POST runs', async () => {
+  const context = vm.createContext({ ...merge, getGrammarCloudUrl: () => '/api/grammar-sync', AbortSignal });
+  const { queueGrammarRequest } = load(context, '../src/utils/grammarCloud.js', ['queueGrammarRequest']);
+  const post = deferred(), started = [];
+  const first = queueGrammarRequest(async signal => { started.push(['POST', signal instanceof AbortSignal]); await post.promise; throw new Error('502'); });
+  const second = queueGrammarRequest(async () => { started.push(['GET']); return 'cloud'; });
+  await Promise.resolve(); await Promise.resolve();
+  assert.deepEqual(started, [['POST', true]]);
+  post.resolve();
+  await assert.rejects(first, /502/); // a failure does not block the queue
+  assert.equal(await second, 'cloud');
+  assert.deepEqual(started, [['POST', true], ['GET']]);
 });

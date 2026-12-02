@@ -15,7 +15,25 @@ import { editSentenceNote, moveSentenceNotes, readSentenceNotes, writeSentenceNo
 import { getGrammarSentence } from '../utils/grammarSentence';
 
 const PUSH_DEBOUNCE_MS = 2500;
-const describeError = r => [r?.error || 'unknown', r?.message].filter(Boolean).join(': ');
+// Busy/slow/unreachable server: retried after these waits (GET before each resend).
+const RETRY_DELAYS_MS = [3000, 8000, 20000];
+const MAX_CONFLICT_RETRIES = 2;
+const TRANSIENT_ERRORS = new Set(['busy', 'proxy_failed', 'upstream_error', 'invalid_response', 'network']);
+const FRIENDLY_ERRORS = {
+  busy: 'Máy chủ Google đang bận xử lý yêu cầu khác',
+  proxy_failed: 'Máy chủ Google phản hồi quá chậm (quá 25 giây)',
+  upstream_error: 'Máy chủ Google trả lỗi',
+  invalid_response: 'Phản hồi không đọc được, có thể do hết thời gian chờ',
+  network: 'Mất kết nối mạng hoặc hết thời gian chờ',
+  conflict: 'Dữ liệu trên cloud vừa được sửa ở nơi khác',
+  unauthorized: 'Sai hoặc thiếu mã bí mật đồng bộ',
+  unconfigured: 'Máy chủ chưa cài đặt đồng bộ',
+  validation: 'Máy chủ từ chối dữ liệu',
+};
+const describeError = r => {
+  const detail = [r?.error || 'unknown', r?.message].filter(Boolean).join(': ');
+  return FRIENDLY_ERRORS[r?.error] ? `${FRIENDLY_ERRORS[r.error]} (${detail})` : detail;
+};
 
 export function useGrammarStore() {
   const [initialRead] = useState(() => getSavedQuestions({ withStatus: true }));
@@ -123,10 +141,22 @@ export function useGrammarStore() {
     setSyncStatus('syncing');
     let succeeded = false;
     let reason = 'unknown';
-    const report = r => { reason = describeError(r); };
+    let code = '';
+    const report = r => { code = r?.error || 'unknown'; reason = describeError(r); };
+    let waits = 0, conflicts = 0;
+    // Transient failure (server busy/slow, network): wait longer each time. The
+    // caller then GETs the latest revision before resending, because the earlier
+    // POST may have completed late on the server after the proxy gave up.
+    const retryLater = async () => {
+      if (!TRANSIENT_ERRORS.has(code) || waits >= RETRY_DELAYS_MS.length) return false;
+      setSyncError(reason); // shown as "Đang thử lại sau lỗi: …" while syncing
+      setSyncStatus('syncing');
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[waits++]));
+      return active();
+    };
     try {
-      // One conflict fetch/merge and one CAS retry, as before.
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // CAS conflicts and transient failures: GET + merge, then resend (bounded).
+      for (;;) {
         const version = changeVersionRef.current;
         const questions = savedQuestionsRef.current;
         if (questions.length === 0 && !emptyDeletionRef.current) {
@@ -152,10 +182,14 @@ export function useGrammarStore() {
           return;
         }
         report(result);
-        if (result.error !== 'conflict' || attempt === 1) break;
+        if (result.error === 'conflict' ? ++conflicts > MAX_CONFLICT_RETRIES : !(await retryLater())) break;
+        if (!active()) return;
         setSyncStatus('conflict');
         readyRef.current = false;
-        const cloud = await fetchGrammarFromCloud(endpoint, report);
+        let cloud;
+        while (!(cloud = await fetchGrammarFromCloud(endpoint, report))) {
+          if (!active() || !(await retryLater())) break;
+        }
         if (!active()) return;
         if (!cloud) break;
         // Never adopt the cloud revision without its data being stored locally.
@@ -164,6 +198,7 @@ export function useGrammarStore() {
         readyRef.current = true;
         if (savedQuestionsRef.current.length > 0) emptyDeletionRef.current = false;
       }
+      if (!active()) return;
       setSyncError(reason);
       setSyncStatus('error');
     } catch (error) {

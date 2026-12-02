@@ -551,3 +551,23 @@ Lỗi báo: bấm "Đổi" phím tắt ở Dictation → Từ đã lưu → Luy�
 **Kiểm tra:** build đạt; lint 31 dòng cảnh báo (bằng `main`); `npm.cmd test` 51/51 (cần Python thật trong PATH, mục 7); trình duyệt Edge 6/6: `grammar-review-browser`, `grammar-review-notes-persist-browser`, `sentence-notes-browser`, `underline-rendering`, `grammar-topic-browser`, `vocab-sync-browser`.
 
 **Việc người dùng cần làm để chốt nguyên nhân:** sau khi bản này lên, khi lỗi xuất hiện hãy chép dòng "Chi tiết lỗi đồng bộ: …" (hoặc DevTools → Network → yêu cầu `grammar-sync` loại POST → Status + Response) và Vercel → Logs của `/api/grammar-sync`. Chưa kiểm tra: điện thoại thật, đồng bộ thật với Sheet, bản Apps Script đang chạy.
+
+### 36b. Ngày 03/12 (tiếp) — nguyên nhân gốc từ log Vercel và bản sửa (cùng nhánh)
+
+**Bằng chứng (người dùng đọc log Vercel production, 1 giờ, POST `/api/grammar-sync`):** POST 200 mất ~7 s; POST 502 mất đúng 25,03 s (proxy hết thời gian chờ 25 s → `proxy_failed`); POST 503 mất ~11 s (Apps Script `tryLock` 10 s → `busy`). `doGet`/`doPost` dùng chung ScriptLock. Apps Script vẫn ghi tiếp sau khi proxy bỏ cuộc → revision tăng muộn → lần sau dễ `conflict`.
+
+**Đo (Sheet giả trong `test/grammar-review-sheet.test.js`, chạy mã Apps Script thật, 188 câu × ~2,4 nghìn ký tự):** một lần "Đã hiểu" **trước sửa: 23 lần gọi Sheet, ghi ~957 nghìn ký tự** (SavedQuestions 458k + Backup 458k + Review 20k + ReviewBackup 20k + Meta 4 lần gọi). **Sau sửa: 9 lần gọi, ghi 163 ký tự** (1 hàng Review + Meta). Số giây thật của từng bước **chưa đo được** ngoài Google (suy luận: thời gian ~7 s chủ yếu do ghi hai lần ~0,46 MB). Sau khi triển khai, response POST có `timingsMs` (`read`/`backup`/`questions`/`review`/`total`), `rowsWritten`, `backedUp` để đo thật trong DevTools → Network.
+
+**Sửa Apps Script (`grammar-apps-script.js`, CHỈ trong repo — người dùng phải tự dán và Triển khai → Phiên bản mới; không quay về bản cũ):**
+- Backup/ReviewBackup tối đa 30 phút một lần (`BACKUP_MIN_INTERVAL_MS`), nhưng luôn backup trước khi số hàng câu hoặc số mục ôn giảm; lần đầu (chưa có Backup) vẫn backup.
+- `writeChangedRows`: chỉ ghi đoạn hàng khác nhau (một `setValues`), xóa hàng thừa; bấm ôn không ghi SavedQuestions. Meta A1:D1 một lần gọi, vẫn sau hàng Review (giữ an toàn chuyển đổi Meta!B1). Không đổi định dạng sheet, CAS, tombstone, validation, `confirmEmpty`, giao thức client.
+- Test backend mới: chi phí lần ôn, backup đúng lúc (đầu tiên/sau 30 phút/khi bớt mục ôn/khi bớt hàng), sửa câu giữa danh sách + thêm/đổi thứ tự mục ôn đọc lại đúng.
+
+**Sửa web:**
+- `useGrammarStore.js`: lỗi tạm thời (`busy`, `proxy_failed`, `upstream_error`, `invalid_response`, `network`) → chờ 3/8/20 s, **GET lấy revision mới + merge rồi mới gửi lại**; conflict thử tối đa 2 lần; hết lượt → lỗi với thông điệp thân thiện tiếng Việt + mã gốc. Đang chờ thì đầu trang hiện "Đang thử lại sau lỗi: …". Trong lúc đẩy/chờ, store không tự GET (đã có từ trước: `syncFromCloud` bỏ qua khi `isSyncingRef`).
+- `grammarCloud.js::queueGrammarRequest`: mọi yêu cầu Grammar **và Structures** của một tab đi qua hàng đợi một-yêu-cầu-một-lúc (GET không bao giờ chạy song song với POST), mỗi yêu cầu giới hạn 40 s (`AbortSignal.timeout`). Không phối hợp được giữa nhiều tab/thiết bị.
+- Test: 503/502 xen kẽ + ghi muộn + bấm liên tục (mỗi lần gửi lại đều có GET trước, không conflict, không mất dữ liệu, tự về "Đã đồng bộ"); server bận mãi → lỗi thân thiện, tối đa 4 POST, dữ liệu vẫn pending; hàng đợi. Hai test cũ cập nhật vì lỗi mạng giờ được thử lại trước khi báo.
+
+**Kiểm tra:** build đạt; lint 31 cảnh báo (bằng mốc); `npm.cmd test` 51/51 (Python trong PATH); trình duyệt 6/6 (`grammar-review-browser`, `grammar-review-notes-persist-browser`, `sentence-notes-browser`, `underline-rendering`, `grammar-topic-browser`, `vocab-sync-browser`).
+
+**Chưa kiểm chứng:** thời gian thật trên Apps Script sau sửa; hành vi `getValue` ngày giờ của Sheets thật với `Backup!A1` (nếu đọc lỗi thì chỉ backup nhiều hơn, không mất dữ liệu); nhiều tab/thiết bị cùng lúc; điện thoại thật.

@@ -14,6 +14,23 @@
 import { getGrammarCloudUrl } from './grammarStorage';
 import { validateQuestion, validateStructure } from './grammarSyncMerge';
 
+// Longer than the proxy's 25 s upstream timeout, so a stalled connection cannot
+// hold the queue below forever.
+const REQUEST_TIMEOUT_MS = 40000;
+const timeoutSignal = () => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined);
+
+// Grammar and Structures share one Apps Script whose every request holds one
+// ScriptLock: parallel calls from this tab only wait for it or fail "busy".
+// Run them one at a time; a failed request does not block the next one.
+// `run` receives the AbortSignal that bounds the request.
+let requestQueue = Promise.resolve();
+export function queueGrammarRequest(run) {
+  const start = () => run(timeoutSignal());
+  const result = requestQueue.then(start, start);
+  requestQueue = result.catch(() => {});
+  return result;
+}
+
 /** True when a grammar sync URL has been configured. */
 export function isGrammarCloudConfigured() {
   const url = getGrammarCloudUrl();
@@ -52,12 +69,13 @@ export async function pushGrammarToCloud({
   try {
     // Send as text/plain to avoid preflight OPTIONS when calling Apps Script directly,
     // while remaining fully compatible with the Vercel proxy.
-    const res = await fetch(url, {
+    const res = await queueGrammarRequest(signal => fetch(url, {
       method:   'POST',
       headers:  { 'Content-Type': 'text/plain;charset=utf-8' },
       body:     JSON.stringify(payload),
       redirect: 'follow',
-    });
+      signal,
+    }));
 
     let json;
     try {
@@ -118,10 +136,11 @@ export async function fetchGrammarFromCloud(url = getGrammarCloudUrl(), report =
 
   try {
     const bustUrl = `${url}${url.includes('?') ? '&' : '?'}_cb=${Date.now()}`;
-    const res = await fetch(bustUrl, {
+    const res = await queueGrammarRequest(signal => fetch(bustUrl, {
       method:   'GET',
       redirect: 'follow',
-    });
+      signal,
+    }));
 
     let json;
     try { json = await res.json(); } catch { return fail('invalid_response', `HTTP ${res.status}`); }
