@@ -41,6 +41,7 @@ export default function Grammar({ grammarStore, addWord, words = [], vocabSyncSt
     sentenceNotes,
     updateSentenceNote,
     syncStatus,
+    syncError,
     hasPending,
     cloudConfigured,
     setCloudConfigured,
@@ -144,6 +145,9 @@ export default function Grammar({ grammarStore, addWord, words = [], vocabSyncSt
         </div>
       </div>
 
+      {syncStatus === 'error' && syncError && (
+        <p className="text-xs text-[var(--sb-berry-text)] break-words" data-grammar-sync-error>Chi tiết lỗi đồng bộ: {syncError}</p>
+      )}
       {storageError && <p role="alert" className="text-[var(--sb-ochre-text)] font-semibold text-sm">{storageError}</p>}
 
       {/* Cloud settings panel */}

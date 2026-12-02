@@ -15,6 +15,7 @@ import { editSentenceNote, moveSentenceNotes, readSentenceNotes, writeSentenceNo
 import { getGrammarSentence } from '../utils/grammarSentence';
 
 const PUSH_DEBOUNCE_MS = 2500;
+const describeError = r => [r?.error || 'unknown', r?.message].filter(Boolean).join(': ');
 
 export function useGrammarStore() {
   const [initialRead] = useState(() => getSavedQuestions({ withStatus: true }));
@@ -24,6 +25,8 @@ export function useGrammarStore() {
   const [underlines, setUnderlines] = useState(() => getAllUnderlines());
   const [sentenceNotes, setSentenceNotes] = useState(() => readSentenceNotes());
   const [syncStatus, setSyncStatus] = useState('syncing');
+  // Reason of the last failed sync ("code: message"), shown next to "Lỗi đồng bộ".
+  const [syncError, setSyncError] = useState('');
   const [hasPending, setHasPending] = useState(() => hasGrammarPending());
   const [endpoint, setEndpoint] = useState(() => getGrammarCloudUrl());
   const cloudConfigured = Boolean(endpoint);
@@ -119,12 +122,15 @@ export function useGrammarStore() {
     editsDuringSyncRef.current = [];
     setSyncStatus('syncing');
     let succeeded = false;
+    let reason = 'unknown';
+    const report = r => { reason = describeError(r); };
     try {
       // One conflict fetch/merge and one CAS retry, as before.
       for (let attempt = 0; attempt < 2; attempt++) {
         const version = changeVersionRef.current;
         const questions = savedQuestionsRef.current;
         if (questions.length === 0 && !emptyDeletionRef.current) {
+          setSyncError('empty_local: không gửi kho rỗng khi chưa xác nhận xóa');
           setSyncStatus('error');
           return;
         }
@@ -141,24 +147,27 @@ export function useGrammarStore() {
           // A newer local edit is not acknowledged by this response.
           markPending(changeVersionRef.current !== version);
           setSyncStatus(pendingRef.current ? 'syncing' : 'ok');
+          setSyncError('');
           succeeded = true;
           return;
         }
+        report(result);
         if (result.error !== 'conflict' || attempt === 1) break;
         setSyncStatus('conflict');
         readyRef.current = false;
-        const cloud = await fetchGrammarFromCloud(endpoint);
+        const cloud = await fetchGrammarFromCloud(endpoint, report);
         if (!active()) return;
         if (!cloud) break;
         // Never adopt the cloud revision without its data being stored locally.
-        if (!mergeCloud(cloud)) break;
+        if (!mergeCloud(cloud)) { reason = 'local_storage: không lưu được dữ liệu trên máy'; break; }
         saveGrammarRevision(cloud.serverRevision);
         readyRef.current = true;
         if (savedQuestionsRef.current.length > 0) emptyDeletionRef.current = false;
       }
+      setSyncError(reason);
       setSyncStatus('error');
-    } catch {
-      if (active()) setSyncStatus('error');
+    } catch (error) {
+      if (active()) { setSyncError(describeError({ error: 'exception', message: error?.message })); setSyncStatus('error'); }
     } finally {
       if (active()) {
         isSyncingRef.current = false;
@@ -179,8 +188,9 @@ export function useGrammarStore() {
     isSyncingRef.current = true;
     editsDuringSyncRef.current = [];
     setSyncStatus('syncing');
+    const fail = reason => { setSyncError(reason); setSyncStatus('error'); };
     try {
-      const cloud = await fetchGrammarFromCloud(endpoint);
+      const cloud = await fetchGrammarFromCloud(endpoint, r => { if (active()) setSyncError(describeError(r)); });
       if (!active()) return;
       if (!cloud) { setSyncStatus('error'); return; }
       // Legacy caches may contain useful data without a pending flag.
@@ -188,18 +198,19 @@ export function useGrammarStore() {
       const preserveLocal = savedQuestionsRef.current.length > 0
         || Object.keys(reviewProgressRef.current).length > 0;
       if (pendingRef.current || preserveLocal) {
-        if (!mergeCloud(cloud)) { setSyncStatus('error'); return; }
+        if (!mergeCloud(cloud)) { fail('local_storage: không lưu được dữ liệu trên máy'); return; }
         // An already-empty cloud needs no empty POST from an empty cache.
         markPending(savedQuestionsRef.current.length > 0 || Object.keys(reviewProgressRef.current).length > 0);
       } else if (!persistData(cloud.savedQuestions, cloud.reviewProgress)) {
-        setSyncStatus('error');
+        fail('local_storage: không lưu được dữ liệu trên máy');
         return;
       }
       saveGrammarRevision(cloud.serverRevision);
       readyRef.current = true;
+      setSyncError('');
       setSyncStatus(pendingRef.current ? 'syncing' : 'ok');
-    } catch {
-      if (active()) setSyncStatus('error');
+    } catch (error) {
+      if (active()) fail(describeError({ error: 'exception', message: error?.message }));
     } finally {
       if (active()) {
         isSyncingRef.current = false;
@@ -448,6 +459,7 @@ export function useGrammarStore() {
     underlines,
     sentenceNotes,
     syncStatus,
+    syncError,
     hasPending,
     cloudConfigured,
     setCloudConfigured,

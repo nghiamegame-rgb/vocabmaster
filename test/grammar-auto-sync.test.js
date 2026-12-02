@@ -81,7 +81,7 @@ function harness({ questions = [], review = {}, pending = false, revision = 0, e
         effects.push(() => { previous?.cleanup?.(); slots[i].cleanup = fn(); });
       }
     },
-    fetchGrammarFromCloud: async url => { gets.push(url); return fetchCloud ? fetchCloud(url) : cloud(); },
+    fetchGrammarFromCloud: async (url, report) => { gets.push(url); return fetchCloud ? fetchCloud(url, report) : cloud(); },
     pushGrammarToCloud: async payload => {
       posts.push(payload);
       return pushCloud ? pushCloud(payload) : { ok: true, revision: payload.expectedRevision + 1 };
@@ -576,4 +576,67 @@ test('deleting a sentence leaves a tombstone that survives a stale cloud copy', 
   assert.equal(h.state.saveQuestion({ ...question('q1'), savedId: undefined }), 'saved');
   assert.equal(h.state.savedQuestions.filter(q => q.sentence === question('q1').sentence).length, 1);
   assert.notEqual(h.state.savedQuestions.find(q => q.sentence === question('q1').sentence).savedId, 'q1');
+});
+
+// Fake Apps Script with the real CAS rule (expectedRevision must equal the
+// server revision; a write bumps it by one). `lose` simulates a response that
+// never reaches the browser although the write was committed (e.g. a timeout page).
+function casServer(questions) {
+  const server = { revision: 3, savedQuestions: questions, reviewProgress: {}, lose: false, writes: 0 };
+  server.get = () => cloud(structuredClone(server.savedQuestions), server.revision, structuredClone(server.reviewProgress));
+  server.post = p => {
+    if (p.expectedRevision !== server.revision) return { ok: false, error: 'conflict', serverRevision: server.revision };
+    Object.assign(server, { savedQuestions: structuredClone(p.savedQuestions), reviewProgress: structuredClone(p.reviewProgress) });
+    server.revision++;
+    server.writes++;
+    return server.lose ? { ok: false, error: 'invalid_response', message: 'Could not parse JSON response from server (HTTP 504).' }
+      : { ok: true, revision: server.revision };
+  };
+  return server;
+}
+
+test('rapid "Đã hiểu" clicks with underline edits and another tab writing never show a sync error', async () => {
+  const server = casServer([question('q1'), question('q2'), question('q3')]);
+  const h = harness({ fetchCloud: server.get, pushCloud: server.post });
+  await h.settle();
+  for (const id of ['q1', 'q2', 'q3']) {
+    assert.equal(h.state.recordReview(id, true).ok, true);
+    h.state.updateUnderlines(textKey(`${id} _____`), 0, 2, 'yellow');
+    await h.tick();
+    // Another tab/device writes between our pushes: our revision becomes stale.
+    server.revision++;
+    assert.notEqual(h.state.syncStatus, 'error');
+  }
+  await h.tick();
+  assert.equal(h.state.syncStatus, 'ok');
+  assert.deepEqual(Object.keys(server.reviewProgress).sort(), ['q1', 'q2', 'q3']);
+  // Underlines are local-only and never reach the cloud payload.
+  assert.ok(h.posts.every(p => !('underlines' in p)));
+});
+
+test('a lost acknowledgement shows the real error, then the next push recovers without losing data', async () => {
+  const server = casServer([question('q1'), question('q2')]);
+  const h = harness({ fetchCloud: server.get, pushCloud: server.post });
+  await h.settle();
+  server.lose = true;
+  h.state.recordReview('q1', true);
+  await h.tick();
+  assert.equal(server.writes, 1); // committed on the server...
+  assert.equal(h.state.syncStatus, 'error'); // ...but the browser never saw the reply
+  assert.match(h.state.syncError, /invalid_response/);
+  assert.match(h.state.syncError, /HTTP 504/);
+  server.lose = false;
+  h.state.recordReview('q2', false);
+  await h.tick();
+  assert.equal(h.state.syncStatus, 'ok');
+  assert.equal(h.state.syncError, '');
+  assert.equal(server.reviewProgress.q1.level, 2);
+  assert.equal(server.reviewProgress.q2.wrongCount, 1);
+});
+
+test('a failed download reports its reason instead of a bare error', async () => {
+  const h = harness({ fetchCloud: (url, report) => { report?.({ error: 'busy', message: 'HTTP 503' }); return null; } });
+  await h.settle();
+  assert.equal(h.state.syncStatus, 'error');
+  assert.match(h.state.syncError, /busy/);
 });

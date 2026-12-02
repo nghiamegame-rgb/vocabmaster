@@ -66,7 +66,7 @@ export async function pushGrammarToCloud({
       return {
         ok:      false,
         error:   'invalid_response',
-        message: 'Could not parse JSON response from server.',
+        message: `Could not parse JSON response from server (HTTP ${res.status}).`,
       };
     }
 
@@ -111,8 +111,10 @@ export async function pushGrammarToCloud({
  *
  * @returns {Promise<{savedQuestions: object[], reviewProgress: object, structures: object[], hasStructures: boolean, serverRevision: number} | null>}
  */
-export async function fetchGrammarFromCloud(url = getGrammarCloudUrl()) {
+export async function fetchGrammarFromCloud(url = getGrammarCloudUrl(), report = () => {}) {
   if (!url.trim()) return null;
+  // Still returns null on failure; `report` receives the reason for the UI.
+  const fail = (error, message) => { report({ error, message }); return null; };
 
   try {
     const bustUrl = `${url}${url.includes('?') ? '&' : '?'}_cb=${Date.now()}`;
@@ -121,18 +123,18 @@ export async function fetchGrammarFromCloud(url = getGrammarCloudUrl()) {
       redirect: 'follow',
     });
 
-    if (!res.ok) return null;
-
-    const json = await res.json();
+    let json;
+    try { json = await res.json(); } catch { return fail('invalid_response', `HTTP ${res.status}`); }
+    if (!res.ok) return fail(json?.error || 'http_error', json?.message || `HTTP ${res.status}`);
     if (!json || json.ok !== true || !Array.isArray(json.savedQuestions)
         || !Number.isInteger(json.revision) || json.revision < 0
         || json.savedQuestions.some(q => validateQuestion(q))
         || !json.reviewProgress || typeof json.reviewProgress !== 'object'
         || Array.isArray(json.reviewProgress)) {
-      return null;
+      return fail(json?.error || 'invalid_snapshot', json?.message || 'Cloud data failed validation.');
     }
     const hasStructures = Array.isArray(json.structures);
-    if (hasStructures && json.structures.some(item => validateStructure(item))) return null;
+    if (hasStructures && json.structures.some(item => validateStructure(item))) return fail('invalid_snapshot', 'Invalid structures.');
 
     return {
       savedQuestions: json.savedQuestions,
@@ -141,7 +143,7 @@ export async function fetchGrammarFromCloud(url = getGrammarCloudUrl()) {
       hasStructures,
       serverRevision: Number(json.revision) || 0,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return fail('network', err?.message || 'Network request failed');
   }
 }

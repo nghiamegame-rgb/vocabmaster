@@ -207,7 +207,7 @@ Khi cập nhật tài liệu: chỉ ghi điều đã xác minh, đánh dấu ph�
 **Giới hạn kỹ thuật (không phải tiền) cần nhớ khi dữ liệu lớn — đọc từ mã, kích thước thật chưa đo:**
 1. **Grammar: `MAX_QUESTIONS = 5000`** trong `grammar-apps-script.js` — backend từ chối ghi khi `savedQuestions` vượt 5.000 (chưa kiểm tra tombstone câu đã xóa có tính vào không). Muốn lớn hơn phải sửa hằng số và triển khai lại Apps Script (việc cần người dùng cho phép).
 2. **Vocabulary: tối đa 20.000 mục** (từ + tombstone) trong `google-apps-script.js`; 5.000 từ là ổn.
-3. **Vercel Functions giới hạn body 4,5 MB cho cả request lẫn response** (https://vercel.com/docs/errors/FUNCTION_PAYLOAD_TOO_LARGE). App gửi/nhận cả kho dữ liệu trong một lượt qua `/api/vocab-sync` và `/api/grammar-sync`. Ước tính (chưa đo): 5.000 từ ≈ 1,5–2,5 MB (OK); câu Grammar có phân tích dài hơn mỗi mục nên có thể chạm 4,5 MB trước khi đủ 5.000 câu. Chạm giới hạn thì đồng bộ báo lỗi (không tính tiền); cách chữa là đổi thiết kế (chia nhỏ/nén).
+3. **Vercel Functions giới hạn body 4,5 MB cho cả request lẫn response** (https://vercel.com/docs/errors/FUNCTION_PAYLOAD_TOO_LARGE). App gửi/nhận cả kho dữ liệu trong một lượt qua `/api/vocab-sync` và `/api/grammar-sync`. Ước tính (chưa đo): 5.000 từ ≈ 1,5–2,5 MB (OK). Grammar đã đo từ câu thật (mục 36): ~2,8 KB/câu kể cả tiến độ, 188 câu ≈ 524 KB, chạm 4,5 MB vào khoảng ~1.600 câu (trước `MAX_QUESTIONS`). Chạm giới hạn thì đồng bộ báo lỗi (không tính tiền); cách chữa là đổi thiết kế (chia nhỏ/nén).
 4. **Fast Origin Transfer** là hạn mức nên theo dõi đầu tiên: mỗi lần đồng bộ tải cả kho nên tăng gần tỉ lệ với kích thước dữ liệu (suy luận, chưa đo).
 5. **Google Drive**: backend Vocabulary tạo thêm một file `Vocabulary-<generation>-r<revision>.json` mỗi lần lưu và **không xóa file cũ** (chú thích đầu `google-apps-script.js`). Với dữ liệu vài MB và lưu nhiều lần mỗi ngày có thể chiếm vài GB/năm trong 15 GB Drive miễn phí. Chưa gấp; cần cơ chế dọn bản cũ (việc riêng, phải giữ bản mới nhất và các bản archive/conflict).
 
@@ -528,3 +528,26 @@ Lỗi báo: bấm "Đổi" phím tắt ở Dictation → Từ đã lưu → Luy�
 - Sửa (`dictationWordKeys.js`, `DictationWordPractice.jsx`): chữ hướng dẫn mới, hàng nút phím để bấm chọn, lỗi hiện trong dòng đang đổi với lời hướng dẫn, đọc phím bộ gõ theo `event.code` (xem [DICTATION.md mục 11](DICTATION.md)). Không đổi khóa LocalStorage v2, mặc định, quy tắc focus, `repeat`, `preventDefault`, nút Khôi phục mặc định.
 - **Đã kiểm tra:** `npm.cmd run build` đạt; `npm.cmd run lint` 0 lỗi / 31 cảnh báo (bằng `main`); `npm.cmd test` 49/51 (2 file export lỗi vì máy không có `python`); trình duyệt Edge PASS: `dictation-word-practice` (thêm mục đổi phím: 5/←/hàng nút/phím trùng bị tắt/`Process`/`isComposing`/Esc/tải lại/375 & 320 px), `dictation-level-star`, `dictation`, `dictation-multi-voice`, `listening-autofocus`, `voice-settings`, `navbar-sync-chip`, `vocab-star`.
 - **Chưa kiểm tra:** bộ gõ thật Unikey/EVKey/Telex của Windows, điện thoại thật, Mac, Safari, Firefox.
+
+## 36. Ngày 03/12 — nhánh `fix/grammar-sync-error` (chưa ghép `main`, chưa push, chưa deploy)
+
+**Triệu chứng người dùng báo:** Grammar → Ôn tập, bấm "Đã hiểu ✓"/"Cần ôn lại" (và lúc sửa gạch chân/ghi chú) thì đầu trang hiện "Lỗi đồng bộ · Thử lại"; production ~188 câu.
+
+**Đã xác minh (đọc mã + test, không gọi production):**
+- Gạch chân và ghi chú theo đoạn **chỉ lưu trên máy**, không gửi cloud (`useGrammarStore.js::updateUnderlines`/`updateSentenceNote` không gọi `queuePush`). Chỉ "Đã hiểu/Cần ôn lại", sao, ghi chú cả câu, lưu/bỏ câu mới đẩy lên; mọi lần đẩy gửi **cả kho** (`savedQuestions` + `reviewProgress`) qua một đường `action: 'save'` → proxy → `doPost`, ghi SavedQuestions + Review + Backup/ReviewBackup. Structures là kho/revision riêng (`Meta!E1`), không đụng revision Grammar (`Meta!A1`).
+- **Không phải do nhiều lần đẩy chồng nhau (race) trong một tab:** `executePush` khóa bằng `isSyncingRef`, debounce 2,5 s, sửa trong lúc đẩy được phát lại; gặp `conflict` thì GET → merge → thử lại 1 lần. Test mới "rapid Đã hiểu + underline + tab khác ghi xen giữa" với backend giả có CAS thật **đạt ngay cả trước khi sửa**.
+- **Không phải do kích thước:** đo từ 10 câu thật (`Claude outputs/grammar-sva-6d-10cau.json`, ~2,4 nghìn ký tự/câu): 188 câu ≈ **524 KB** (giới hạn Vercel 4,5 MB), ô lớn nhất ~2,5 nghìn ký tự (giới hạn Sheets 50 nghìn). Ngoại suy: chạm 4,5 MB vào khoảng **~1.600 câu**, sớm hơn nhiều so với `MAX_QUESTIONS = 5000`.
+- Kiểm tra dữ liệu phía máy (`grammarSyncMerge.js::validateQuestion`) và trong `grammar-apps-script.js` giống nhau từng điều kiện (bản trong repo; bản "Version 7" đang chạy chưa đối chiếu).
+- **Lỗi có thật trong mã: giao diện nuốt mất lý do lỗi.** Mọi thất bại (`busy`, `unauthorized`, `validation`, `proxy_failed`, `invalid_response`, lỗi GET…) đều chỉ thành `setSyncStatus('error')`; `fetchGrammarFromCloud` trả `null` cho mọi lỗi. Vì vậy không thể biết server trả gì.
+
+**Chưa xác minh (suy luận):** nguyên nhân phía server. Nghi vấn còn lại: Apps Script chậm quá 25 s (proxy trả `proxy_failed`), `busy` (khóa 10 s bị Structures/GET giữ), `validation`/lỗi Sheet ở bản Apps Script đang chạy, hoặc một tab/thiết bị khác ghi liên tục. Test cho thấy một lần mất phản hồi (server đã ghi nhưng trình duyệt không nhận) thì lần đẩy sau tự khôi phục qua `conflict` → GET → thử lại, không mất dữ liệu; lỗi **mỗi lần** nghĩa là server lỗi/chậm **mỗi lần**.
+
+**Đã sửa (tối thiểu, không đổi Sheet/Apps Script/chấm điểm/L1–L5/thành phần đo DOM):**
+- `grammarCloud.js`: `fetchGrammarFromCloud(url, report)` vẫn trả `null` khi lỗi nhưng báo `{ error, message }` qua `report`; `invalid_response` kèm mã HTTP.
+- `useGrammarStore.js`: state `syncError` ("mã: thông điệp"), đặt ở mọi nhánh lỗi push/GET/lưu máy, xóa khi thành công.
+- `Grammar.jsx`: nút "Lỗi đồng bộ · Thử lại" giữ nguyên; thêm dòng riêng toàn chiều rộng "Chi tiết lỗi đồng bộ: …" (`data-grammar-sync-error`, tự xuống dòng, không tràn 320/375 px).
+- Test: 3 test mới trong `test/grammar-auto-sync.test.js` (race không lỗi; mất phản hồi hiện `invalid_response … HTTP 504` rồi tự khôi phục; GET lỗi hiện lý do). Trước sửa: 2 test sau hỏng; sau sửa 28/28.
+
+**Kiểm tra:** build đạt; lint 31 dòng cảnh báo (bằng `main`); `npm.cmd test` 51/51 (cần Python thật trong PATH, mục 7); trình duyệt Edge 6/6: `grammar-review-browser`, `grammar-review-notes-persist-browser`, `sentence-notes-browser`, `underline-rendering`, `grammar-topic-browser`, `vocab-sync-browser`.
+
+**Việc người dùng cần làm để chốt nguyên nhân:** sau khi bản này lên, khi lỗi xuất hiện hãy chép dòng "Chi tiết lỗi đồng bộ: …" (hoặc DevTools → Network → yêu cầu `grammar-sync` loại POST → Status + Response) và Vercel → Logs của `/api/grammar-sync`. Chưa kiểm tra: điện thoại thật, đồng bộ thật với Sheet, bản Apps Script đang chạy.
