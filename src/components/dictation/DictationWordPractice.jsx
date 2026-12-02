@@ -243,7 +243,7 @@ export default function DictationWordPractice({ store }) {
       if (!state?.hasWords) return;
 
       if (state.capturingId) {
-        if (event.isComposing) return;
+        if (event.isComposing || event.key === 'Process') return;
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
@@ -268,11 +268,27 @@ export default function DictationWordPractice({ store }) {
         return;
       }
 
-      if (event.isComposing || event.repeat || event.metaKey) return;
+      if (event.isComposing || event.key === 'Process' || event.repeat || event.metaKey) return;
       const target = event.target;
-      const tag = target?.tagName;
-      const otherField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) && target.id !== INPUT_ID;
-      if (otherField) return;
+      const hasCtrlOrAlt = Boolean(event.ctrlKey || event.altKey);
+      if (hasCtrlOrAlt) {
+        const tag = target?.tagName;
+        const otherField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) && target.id !== INPUT_ID;
+        if (otherField) return;
+      } else {
+        const active = document.activeElement;
+        const activeOk = !active
+          || active === document.body
+          || active === document.documentElement
+          || active.id === INPUT_ID;
+        const targetOk = !target
+          || target === window
+          || target === document
+          || target === document.body
+          || target === document.documentElement
+          || target.id === INPUT_ID;
+        if (!activeOk || !targetOk) return;
+      }
 
       const actionId = matchWordShortcut(event, state.shortcuts);
       if (!actionId) return;
@@ -525,7 +541,7 @@ export default function DictationWordPractice({ store }) {
           </p>
         )}
         <div className="mt-3 pt-3 border-t border-[var(--sb-ink-faint)] flex items-center justify-between gap-2 flex-wrap">
-          <p className="text-xs text-[var(--sb-ink-soft)]">Chỉ lưu trên máy này. Phím tắt không chạy khi đang gõ ở ô khác.</p>
+          <p className="text-xs text-[var(--sb-ink-soft)]">Lưu trên máy này. Phím đơn chạy khi con trỏ ở ô gõ hoặc không ở nút nào; phím chữ không dùng được vì sẽ gõ vào ô.</p>
           <button
             id="dictation-shortcuts-reset"
             type="button"
