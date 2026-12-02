@@ -1,36 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, CheckCircle2, Star, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, Check, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
 import {
   StatsBar, AutoFocusToggle, PromptCard, AnswerFeedback, AnswerGrid, SkipButton,
 } from '../listening/ListeningParts';
+import { safeLocalStorage } from '../../utils/listeningPrefs';
 import {
-  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, practiceFilterOptions, wordLevel,
+  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, maskWord,
+  practiceFilterOptions, readDictationWordsMasked, wordLevel, writeDictationWordsMasked,
 } from '../../utils/dictationPractice';
 
 /** Long words get smaller text so they rarely have to break on narrow phones. */
 const choiceSize = text => (text.length > 14 ? 'text-sm sm:text-xl' : text.length > 9 ? 'text-base sm:text-2xl' : 'text-xl sm:text-3xl');
 
-/** Answer choice without a picture: just the word, large and easy to tap. */
-function WordChoice({ word, state, onClick, index }) {
+/** Answer choice without a picture: just the word, large and easy to tap, with a sibling star toggle. */
+function WordChoice({ word, liveWord, state, onClick, onToggleHard, masked, index }) {
+  const label = masked ? maskWord(word.word) : word.word;
+  const starWord = liveWord ?? word;
+  const starTarget = masked ? { ...starWord, word: label } : starWord;
   return (
-    <button
-      type="button" id={`dictation-card-${index}`} data-state={state} aria-label={`Choose ${word.word}`}
-      onClick={() => onClick(word)} disabled={state !== 'idle'}
-      className={`vm-card relative overflow-hidden rounded-2xl border-2 min-h-[96px] sm:min-h-[128px] px-2 sm:px-3 py-7 flex items-center justify-center text-center min-w-0
-        ${state === 'idle' ? 'vm-card-interactive cursor-pointer active:scale-95' : 'cursor-default'}
-        ${state === 'disabled' ? 'opacity-50' : ''}`}
-    >
-      {(state === 'correct' || state === 'wrong') && (
-        <span aria-hidden="true" className={`absolute inset-0 rounded-[inherit] border-2 vm-scale-in ${state === 'correct'
-          ? 'border-[var(--sb-forest)] bg-[var(--sb-forest-soft)]' : 'border-[var(--sb-berry)] bg-[var(--sb-berry-soft)]'}`} />
-      )}
-      <span lang="en" className={`relative min-w-0 font-bold text-[var(--sb-ink)] hyphens-auto [overflow-wrap:anywhere] ${choiceSize(word.word)}`}>{word.word}</span>
-      {state === 'correct' && <CheckCircle2 size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-forest-text)]" />}
-      {state === 'wrong' && <XCircle size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-berry-text)]" />}
-    </button>
+    <div className="relative min-w-0">
+      <button
+        type="button" id={`dictation-card-${index}`} data-state={state} aria-label={`Choose ${label}`}
+        onClick={() => onClick(word)} disabled={state !== 'idle'}
+        className={`vm-card relative w-full h-full overflow-hidden rounded-2xl border-2 min-h-[96px] sm:min-h-[128px] px-2 sm:px-3 pt-9 pb-7 flex items-center justify-center text-center min-w-0
+          ${state === 'idle' ? 'vm-card-interactive cursor-pointer active:scale-95' : 'cursor-default'}
+          ${state === 'disabled' ? 'opacity-50' : ''}`}
+      >
+        {(state === 'correct' || state === 'wrong') && (
+          <span aria-hidden="true" className={`absolute inset-0 rounded-[inherit] border-2 vm-scale-in ${state === 'correct'
+            ? 'border-[var(--sb-forest)] bg-[var(--sb-forest-soft)]' : 'border-[var(--sb-berry)] bg-[var(--sb-berry-soft)]'}`} />
+        )}
+        <span lang="en" className={`relative min-w-0 font-bold text-[var(--sb-ink)] hyphens-auto [overflow-wrap:anywhere] ${choiceSize(word.word)}`}>{label}</span>
+        {state === 'correct' && <CheckCircle2 size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-forest-text)]" />}
+        {state === 'wrong' && <XCircle size={22} aria-hidden="true" className="absolute top-2 right-2 text-[var(--sb-berry-text)]" />}
+      </button>
+      <HardStarButton
+        id={`dictation-card-star-${index}`}
+        word={starTarget}
+        onToggle={() => onToggleHard(word.id)}
+        className="absolute top-0.5 left-0.5 z-10"
+      />
+    </div>
   );
 }
 
@@ -57,14 +70,14 @@ export function LevelBadge({ word, id }) {
 }
 
 /** Star toggle for one saved word (≥44 px tap target). */
-export function HardStarButton({ word, onToggle, id }) {
+export function HardStarButton({ word, onToggle, id, className = '' }) {
   const on = word.hardMarked === true;
   return (
     <button
       id={id} type="button" onClick={onToggle} aria-pressed={on}
       aria-label={on ? `Bỏ đánh dấu từ khó: ${word.word}` : `Đánh dấu từ khó: ${word.word}`}
       title={on ? 'Bỏ đánh dấu từ khó' : 'Đánh dấu từ khó'}
-      className="vm-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl text-[var(--sb-ochre-text)] hover:bg-[var(--sb-ochre-soft)] shrink-0"
+      className={`vm-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl text-[var(--sb-ochre-text)] hover:bg-[var(--sb-ochre-soft)] shrink-0 ${className}`}
     >
       <Star size={18} className={on ? 'fill-[var(--sb-ochre)]' : ''} aria-hidden="true" />
     </button>
@@ -125,8 +138,17 @@ export default function DictationWordPractice({ store }) {
   const [level, setLevel] = useState(null);
   const [hardOnly, setHardOnly] = useState(false);
   const [picker] = useState(() => createWordPicker());
+  const [wordsMasked, setWordsMasked] = useState(() => readDictationWordsMasked(safeLocalStorage()));
   const [autoFocusInput, toggleAutoFocus] = useAutoFocusPref();
   const inputRef = useRef(null);
+
+  function toggleWordsMasked() {
+    setWordsMasked(prev => {
+      const next = !prev;
+      writeDictationWordsMasked(safeLocalStorage(), next);
+      return next;
+    });
+  }
 
   const options = practiceFilterOptions(words);
   const pool = filterPracticeWords(words, { wrongOnly, newOnly, level, hardOnly });
@@ -139,6 +161,7 @@ export default function DictationWordPractice({ store }) {
     minPool: 1,
     resetKey: JSON.stringify([wrongOnly, newOnly, level, hardOnly]),
     holdFeedback: true,
+    holdRound: true,
     buildRound: (current, previousId) => buildWordRound({ pool: current, words, previousId, picker }),
     textOf: word => word.word,
     isTypedMatch: isTypedWord,
@@ -243,16 +266,47 @@ export default function DictationWordPractice({ store }) {
 
           <AnswerGrid>
             {round.cards.map((word, idx) => (
-              <WordChoice key={word.id} word={word} state={game.cardState(word)} onClick={game.handleCardClick} index={idx} />
+              <WordChoice
+                key={word.id} word={word} liveWord={words.find(w => w.id === word.id) ?? word}
+                state={game.cardState(word)} onClick={game.handleCardClick}
+                onToggleHard={store.toggleWordHard} masked={wordsMasked && !answered} index={idx}
+              />
             ))}
           </AnswerGrid>
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
-            <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+              <button
+                id="dictation-practice-master"
+                type="button"
+                onClick={() => { picker.master(round.correct.id); game.handleNext(); }}
+                title="Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần"
+                className="vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold bg-[var(--sb-forest-soft)] hover:bg-[var(--sb-paper-deep)] border-2 border-[var(--sb-forest)] text-[var(--sb-forest-text)]"
+              >
+                <Check size={16} aria-hidden="true" />
+                <span>Đã thuộc</span>
+              </button>
+              <button
+                id="dictation-practice-mask-toggle"
+                type="button"
+                onClick={toggleWordsMasked}
+                aria-pressed={wordsMasked}
+                title={wordsMasked ? 'Hiện đủ chữ trên các khung đáp án' : 'Ẩn chữ giữa trên các khung đáp án'}
+                className={`vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold border ${
+                  wordsMasked
+                    ? 'bg-[var(--sb-terracotta-soft)] border-[var(--sb-ink)] text-[var(--sb-terracotta-text)] hover:bg-[var(--sb-ochre-soft)]'
+                    : 'bg-[var(--sb-paper-card)] border-[var(--sb-ink-border)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)]'
+                }`}
+              >
+                {wordsMasked ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+                <span>{wordsMasked ? 'Hiện chữ' : 'Ẩn chữ'}</span>
+              </button>
+            </div>
             {(() => {
               const s = picker.status();
               return (
-                <span id="dictation-practice-group" className="text-xs text-[var(--sb-ink-soft)]">
+                <span id="dictation-practice-group" className="text-xs font-semibold text-[var(--sb-ink-soft)]">
                   Nhóm {s.group}{s.groups > 1 ? `/${s.groups}` : ''} · xong {s.done}/{s.size} từ · {pool.length} từ tất cả
                 </span>
               );

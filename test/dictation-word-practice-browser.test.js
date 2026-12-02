@@ -77,7 +77,7 @@ try {
     return { context, page, errors };
   }
 
-  const cards = page => page.locator('[id^="dictation-card-"]');
+  const cards = page => page.locator('[id^="dictation-card-"]:not([id^="dictation-card-star-"])');
   const stored = page => page.evaluate(() => Object.fromEntries(JSON.parse(localStorage.getItem('vocabmaster_dictation_data')).words.map(w => [
     w.id, Object.values(w.listen || {}).reduce((s, c) => [s[0] + (c.correct || 0), s[1] + (c.wrong || 0)], [0, 0]),
   ])));
@@ -135,7 +135,7 @@ try {
 
     // Wrong choice: only the asked word gets a "wrong".
     let before = await stored(page);
-    const wrongCard = page.locator(`[id^="dictation-card-"]:not([aria-label="Choose ${word}"])`).first();
+    const wrongCard = page.locator(`[id^="dictation-card-"]:not([id^="dictation-card-star-"]):not([aria-label="Choose ${word}"])`).first();
     const wrongWord = (await wrongCard.getAttribute('aria-label')).slice(7);
     let since = await spokenCount(page);
     await wrongCard.click();
@@ -308,6 +308,150 @@ try {
     console.log(`  ✓ ${words.length} saved word(s)`);
   }
 
+  // ── Mask toggle, star button on cards, and "Đã thuộc" (master) button ──
+  {
+    const data = seed([{ title: 'Bài 1', words: ['problem', 'customer', 'ice-cream', "don't", 'go'] }]);
+    const { context, page, errors } = await open(data);
+    const consoleErrors = [];
+    page.on('console', msg => { if (msg.type() === 'error' && !/status of 503/.test(msg.text())) consoleErrors.push(msg.text()); });
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+
+    // Mask default: OFF (full words shown, button says "Ẩn chữ").
+    const maskBtn = page.locator('#dictation-practice-mask-toggle');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal((await maskBtn.innerText()).trim(), 'Ẩn chữ');
+    const beforeMaskTexts = await cards(page).allInnerTexts();
+    const beforeMaskSizes = await cards(page).evaluateAll(els => els.map(el => el.querySelector('span.relative').className));
+    const expectedMask = w => w.replace(/\p{L}[\p{L}\p{M}]*/gu, run => {
+      const ch = run.match(/\p{L}\p{M}*/gu);
+      return !ch || ch.length <= 2 ? run : ch[0] + '•'.repeat(ch.length - 2) + ch[ch.length - 1];
+    });
+
+    // Turn mask ON: all 4 cards display masked text + masked aria-label, same size class, persisted in LocalStorage.
+    await maskBtn.click();
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal((await maskBtn.innerText()).trim(), 'Hiện chữ');
+    assert.equal(await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_words_masked')), 'on');
+    for (let i = 0; i < 4; i++) {
+      const card = cards(page).nth(i);
+      const masked = expectedMask(beforeMaskTexts[i].trim());
+      assert.equal((await card.innerText()).trim(), masked);
+      assert.equal(await card.getAttribute('aria-label'), `Choose ${masked}`);
+      assert.equal(await card.locator('span.relative').getAttribute('class'), beforeMaskSizes[i], 'font size class stays based on real word');
+    }
+
+    // Hint after 5 replays still reveals the real word; answering reveals all 4 cards in full.
+    const askedWord = (await lastSpoken(page)).text;
+    for (let i = 0; i < 5; i++) await page.locator('#dictation-practice-replay').click();
+    await page.getByText(`💡 Hint: ${askedWord}`, { exact: false }).waitFor();
+    let since = await spokenCount(page);
+    await page.getByRole('button', { name: `Choose ${expectedMask(askedWord)}`, exact: true }).click();
+    await page.locator('#dictation-practice-feedback').waitFor();
+    for (let i = 0; i < 4; i++) {
+      const card = cards(page).nth(i);
+      assert.equal((await card.innerText()).trim(), beforeMaskTexts[i].trim(), 'all 4 cards reveal full word after answer');
+    }
+
+    // Next question re-masks while toggle remains ON; reload remembers mask ON.
+    await nextQuestion(page, since);
+    const nextReal = (await lastSpoken(page)).text;
+    await page.getByRole('button', { name: `Choose ${expectedMask(nextReal)}`, exact: true }).waitFor();
+    await page.reload();
+    await page.locator('#nav-tab-dictation').click();
+    await page.locator('#dictation-section-words').click();
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'mask preference survives reload');
+    assert.equal((await maskBtn.innerText()).trim(), 'Hiện chữ');
+    await maskBtn.click();
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_words_masked')), 'off');
+
+    // Star button on each card: sibling (not nested inside card button), does not pick answer, syncs with banner star.
+    const star0 = page.locator('#dictation-card-star-0');
+    assert.equal(await star0.evaluate(el => el.closest('[id^="dictation-card-"]:not([id^="dictation-card-star-"])')), null, 'star is not nested inside card button');
+    assert.equal(await star0.getAttribute('aria-pressed'), 'false');
+    await star0.click();
+    assert.equal(await star0.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#dictation-practice-feedback').count(), 0, 'clicking star does not select answer');
+    await page.getByText('0 played', { exact: true }).waitFor();
+
+    // Answer the current word and check disabled card's star stays clickable & full opacity, and syncs with banner star.
+    const currentWord = (await lastSpoken(page)).text;
+    const currentIdx = await cards(page).evaluateAll((els, w) => els.findIndex(el => el.getAttribute('aria-label') === `Choose ${w}`), currentWord);
+    const disabledIdx = currentIdx === 0 ? 1 : 0;
+    await page.locator(`#dictation-card-${currentIdx}`).click();
+    await page.locator('#dictation-practice-feedback').waitFor();
+    const disabledStar = page.locator(`#dictation-card-star-${disabledIdx}`);
+    assert.equal(await page.locator(`#dictation-card-${disabledIdx}`).getAttribute('data-state'), 'disabled');
+    assert.equal(await disabledStar.evaluate(el => getComputedStyle(el).opacity), '1', 'star on disabled card is not dimmed');
+    const wasStarred = (await disabledStar.getAttribute('aria-pressed')) === 'true';
+    await disabledStar.click();
+    assert.equal(await disabledStar.getAttribute('aria-pressed'), String(!wasStarred), 'star works after answering on disabled card');
+
+    // Sync between card star and banner star for the answered word.
+    const correctCardStar = page.locator(`#dictation-card-star-${currentIdx}`);
+    const bannerStar = page.locator('#dictation-practice-star');
+    const initialStar = (await correctCardStar.getAttribute('aria-pressed')) === 'true';
+    assert.equal(await bannerStar.getAttribute('aria-pressed'), String(initialStar));
+    await correctCardStar.click();
+    assert.equal(await correctCardStar.getAttribute('aria-pressed'), String(!initialStar));
+    assert.equal(await bannerStar.getAttribute('aria-pressed'), String(!initialStar), 'card star syncs with banner star');
+    await bannerStar.click();
+    assert.equal(await correctCardStar.getAttribute('aria-pressed'), String(initialStar), 'banner star syncs back to card star');
+
+    // Unstarring the only starred word while "Chỉ từ khó ⭐" is ON: no error, current question stays until next, then nomatch.
+    await page.evaluate(() => {
+      const d = JSON.parse(localStorage.getItem('vocabmaster_dictation_data'));
+      d.words.forEach((w, i) => { w.hardMarked = i === 0; w.hardAt = 5000; });
+      localStorage.setItem('vocabmaster_dictation_data', JSON.stringify(d));
+    });
+    await page.reload();
+    await page.locator('#nav-tab-dictation').click();
+    await page.locator('#dictation-section-words').click();
+    await page.locator('#dictation-practice-hard').click();
+    await poolSize(page, 1);
+    await page.waitForFunction(() => window.__spoken.at(-1)?.text === 'problem');
+    const hardIdx = await cards(page).evaluateAll((els, w) => els.findIndex(el => el.getAttribute('aria-label') === `Choose ${w}`), 'problem');
+    await page.locator(`#dictation-card-star-${hardIdx}`).click();
+    assert.equal(await page.locator(`#dictation-card-star-${hardIdx}`).getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.locator('#dictation-practice-nomatch').count(), 0, 'current question stays until advancing');
+    await page.locator('#dictation-practice-next').click();
+    await page.locator('#dictation-practice-nomatch').waitFor();
+
+    // Fresh reload for "Đã thuộc": clean 5-word group, updates counter, never repeats in group, never touches store.
+    await page.reload();
+    await page.locator('#nav-tab-dictation').click();
+    await page.locator('#dictation-section-words').click();
+    await page.evaluate(() => { window.__spoken.length = 0; });
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+    const masterBtn = page.locator('#dictation-practice-master');
+    assert.equal(await masterBtn.getAttribute('title'), 'Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần');
+    await page.locator('#dictation-practice-group', { hasText: 'xong 0/5 từ' }).waitFor();
+    const beforeMasterRaw = await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_data'));
+    const masteredWord = (await lastSpoken(page)).text;
+    since = await spokenCount(page);
+    await masterBtn.click();
+    const afterMasterWord = await nextQuestion(page, since);
+    assert.notEqual(afterMasterWord, masteredWord);
+    await page.locator('#dictation-practice-group', { hasText: 'xong 1/5 từ' }).waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_data')), beforeMasterRaw, 'Đã thuộc does not touch store');
+    await page.getByText('0 played', { exact: true }).waitFor();
+
+    // Finish the remaining 12 picks of group 1 (4 other words * 3 passes): masteredWord must not appear again in group 1.
+    const seenRest = [afterMasterWord];
+    for (let i = 0; i < 11; i++) {
+      assert.notEqual(seenRest.at(-1), masteredWord, 'mastered word never returns in current group');
+      since = await spokenCount(page);
+      await page.locator('#dictation-practice-next').click();
+      seenRest.push(await nextQuestion(page, since));
+    }
+    assert.ok(!seenRest.includes(masteredWord), 'Skip works and mastered word stayed out of group 1');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(consoleErrors, []);
+    await context.close();
+    console.log('  ✓ mask toggle, card stars, hardOnly unstar, and Đã thuộc');
+  }
+
   // ── Phones ──
   for (const width of [375, 320]) {
     const data = seed([{ title: 'Bài rất dài để thử trên màn hình nhỏ của điện thoại', words: ['internationalisation', 'responsibilities', 'a', 'environmentally-friendly'] }]);
@@ -318,15 +462,20 @@ try {
     await page.locator('#voice-settings-toggle').click();
     const m = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
-      cards: [...document.querySelectorAll('[id^="dictation-card-"]')].map(c => {
+      cards: [...document.querySelectorAll('[id^="dictation-card-"]:not([id^="dictation-card-star-"])')].map(c => {
         const box = c.getBoundingClientRect(); const text = c.querySelector('span.relative').getBoundingClientRect();
         return { fits: text.left >= box.left && text.right <= box.right, height: box.height, width: box.width };
+      }),
+      targets: ['#dictation-practice-master', '#dictation-practice-mask-toggle', '#dictation-card-star-0'].map(sel => {
+        const r = document.querySelector(sel).getBoundingClientRect();
+        return { sel, h: r.height, w: r.width };
       }),
       focused: document.activeElement?.id,
     }));
     assert.ok(m.overflow <= 0, `${width}px: page overflows by ${m.overflow}px`);
     assert.equal(m.cards.length, 4);
     for (const c of m.cards) assert.ok(c.fits && c.height >= 96 && c.width >= 110, `${width}px: ${JSON.stringify(c)}`);
+    for (const t of m.targets) assert.ok(t.h >= 44, `${width}px: ${t.sel} height ${t.h}px < 44px`);
     assert.notEqual(m.focused, 'dictation-practice-input', 'phone default: keyboard stays closed');
     if (shots) { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `practice-${width}.png`), fullPage: true }); }
     assert.deepEqual(errors, []);

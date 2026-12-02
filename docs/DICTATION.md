@@ -78,6 +78,7 @@ Mỗi lần sửa: ghi LocalStorage trước, thành công mới cập nhật gi
 | `vocabmaster_dictation_device` | `deviceId` |
 | `vocabmaster_dictation_prefs` | tốc độ (hệ số 0.75/1/1.25 nhân vào tốc độ ở mục 10), tự phát, lặp, hiện bản dịch (riêng thiết bị, không đồng bộ) |
 | `vocabmaster_dictation_prompt_level` | mức độ khó prompt AI đã chọn (`A1`/`A2`/`B1`/`B2`, mặc định `A2`; riêng thiết bị, không đồng bộ, không đưa vào bản sao `.json`) |
+| `vocabmaster_dictation_words_masked` | ẩn chữ giữa trên 4 khung đáp án ở "Từ đã lưu" → "Luyện nghe" (`'on'`/`'off'`, mặc định `'off'` / hiện đủ chữ; riêng thiết bị, không đồng bộ, không đưa vào bản sao `.json`) |
 | `vocabmaster_voice_prefs` | giọng đã chọn, tốc độ cơ bản, Chế độ thi (mục 10; riêng thiết bị, không đồng bộ) |
 | `vocabmaster_listening_autofocus` | dùng chung với Listening (`listeningPrefs.js`) |
 
@@ -191,6 +192,10 @@ Dùng chung cho **Dictation** (luyện câu, bấm từ, "Từ đã lưu"), **Li
 - Giọng: `speakWithSettings` với `itemKey` `dictword-list:<số câu>` (Chế độ thi: mỗi câu một giọng, Replay giữ giọng).
 - Phím: không có phím tắt riêng; Enter trên ô đáp án đang chọn.
 - Thống kê đúng/% tính trong lần mở màn này.
+- **Ẩn/Hiện chữ, sao trên từng khung và "Đã thuộc"** (nhánh `feat/dictation-listen-mask-star-master`):
+  - Nút **Ẩn chữ / Hiện chữ** (`#dictation-practice-mask-toggle`, cao ≥ 44 px, `aria-pressed`) cạnh nút Skip: khi bật, 4 khung đáp án hiển thị bản che từ hàm `maskWord(text)` (`dictationPractice.js`, mỗi cụm chữ cái Unicode giữ chữ đầu và chữ cuối, giữa thay bằng `•`, cụm ≤ 2 chữ và khoảng trắng/dấu câu giữ nguyên; `aria-label` dùng bản che, cỡ chữ vẫn tính theo từ thật). Sau khi trả lời cả 4 khung hiện đủ chữ; sang câu mới che lại nếu vẫn bật; gợi ý "💡 Hint" và banner phản hồi luôn hiện từ thật. Nhớ theo thiết bị ở `vocabmaster_dictation_words_masked` (`'on'`/`'off'`, mặc định hiện đủ chữ, không đồng bộ, không vào backup).
+  - Nút **⭐ trên mỗi khung từ** (`#dictation-card-star-N`, dùng lại `HardStarButton`): đặt ở góc trên-trái làm phần tử anh em với `<button id="dictation-card-N">` trong `<div class="relative">` (không lồng button), gọi `store.toggleWordHard(id)` mà không chọn đáp án, hoạt động cả trước/sau khi trả lời và không bị mờ khi khung ở trạng thái `disabled`. Trạng thái sao lấy từ danh sách `words` đang sống nên đồng bộ ngay với nút sao trong banner kết quả; khi bật "Chỉ từ khó ⭐" và bỏ sao từ đang hiện, câu hiện tại giữ đến khi sang câu mới (`useListeningGame` tùy chọn `holdRound: true`, không đổi hành vi ListeningReview).
+  - Nút **Đã thuộc** (`#dictation-practice-master`, cao ≥ 44 px, đặt cạnh Skip): gọi `picker.master(round.correct.id)` rồi `game.handleNext()`. Đặt `need = seen` và xóa khỏi `queue` trong `createWordPicker` (thắng cả sau khi vừa trả lời sai), nên từ đó chỉ xuất hiện 1 lần trong nhóm hiện tại và được tính "xong" ngay trên dòng `Nhóm x/y · xong a/b từ`; nếu là từ cuối nhóm (kể cả kho 1 từ) thì chuyển sang nhóm mới không lỗi. Chỉ sống trong phiên hiện tại, không đổi level/streak/số lần nghe/sao, không ghi store hay đồng bộ; nút Skip giữ nguyên hành vi cũ.
 
 **Test:** `dictation-practice` (Node), `dictation-word-practice-browser`.
 

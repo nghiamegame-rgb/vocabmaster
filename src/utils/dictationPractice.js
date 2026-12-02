@@ -120,6 +120,13 @@ export function createWordPicker(random = Math.random, {
       queue = queue.filter(q => q !== id);
       queue.splice(Math.min(WRONG_GAP, queue.length), 0, id);
     },
+    /** Mark a word as already known for the current group (no more repeats in this group). */
+    master(id) {
+      const entry = group.get(id);
+      if (!entry) return;
+      entry.need = entry.seen;
+      queue = queue.filter(q => q !== id);
+    },
     /** Current group: number, total groups in the pool, words in it, words finished. */
     status() {
       const size = group.size;
@@ -159,3 +166,44 @@ export function buildWordRound({ pool, words, previousId = null, picker, mix = s
 
 /** Typed answer: same rule as sentence dictation (case, punctuation, apostrophes ignored). */
 export const isTypedWord = (typed, word) => Boolean(normalizeWord(typed)) && normalizeWord(typed) === normalizeWord(word.word);
+
+/**
+ * Masks every contiguous run of Unicode letters (counting characters, not bytes):
+ * keeps first and last letter and replaces middle letters with '•'. Runs of ≤ 2
+ * letters, spaces, hyphens, apostrophes and punctuation stay unchanged.
+ */
+export function maskWord(text) {
+  if (typeof text !== 'string' || !text) return '';
+  return text.replace(/\p{L}[\p{L}\p{M}]*/gu, run => {
+    const chars = run.match(/\p{L}\p{M}*/gu);
+    if (!chars || chars.length <= 2) return run;
+    return chars[0] + '•'.repeat(chars.length - 2) + chars[chars.length - 1];
+  });
+}
+
+// Per-device preference for masking answer cards during Dictation saved-word practice.
+// Stored only in this browser's LocalStorage; never synced to the cloud or included in backups.
+export const DICTATION_WORDS_MASKED_KEY = 'vocabmaster_dictation_words_masked';
+
+/** 'on' → true, 'off' → false, anything else (missing/garbage) → null. */
+export function parseDictationWordsMasked(raw) {
+  if (raw === 'on') return true;
+  if (raw === 'off') return false;
+  return null;
+}
+
+/** Saved choice wins; otherwise (missing, garbage, storage error) default is false (full words). */
+export function readDictationWordsMasked(storage) {
+  let saved = null;
+  try { saved = parseDictationWordsMasked(storage?.getItem(DICTATION_WORDS_MASKED_KEY)); } catch { saved = null; }
+  return saved ?? false;
+}
+
+/** Returns false (without throwing) when the value could not be saved (e.g. storage full). */
+export function writeDictationWordsMasked(storage, masked) {
+  try {
+    if (!storage) return false;
+    storage.setItem(DICTATION_WORDS_MASKED_KEY, masked ? 'on' : 'off');
+    return true;
+  } catch { return false; }
+}
