@@ -89,6 +89,8 @@ try {
     return (await lastSpoken(page)).text;
   }
   const choose = (page, word) => page.getByRole('button', { name: `Choose ${word}`, exact: true });
+  /** Waits until the group line says the filtered pool has n words ("… · n từ tất cả"). */
+  const poolSize = (page, n) => page.locator('#dictation-practice-group', { hasText: new RegExp(`· ${n} từ tất cả$`) }).waitFor();
 
   // ── 0 saved words: guidance only ──
   {
@@ -198,7 +200,7 @@ try {
     // "Chỉ từ hay nghe sai": only words with a wrong count are asked.
     await page.locator('#dictation-practice-wrong').click();
     const wrongIds = Object.entries(await stored(page)).filter(([, c]) => c[1] > 0).map(([id]) => id);
-    await page.getByText(`${wrongIds.length} in pool`, { exact: true }).waitFor();
+    await poolSize(page, wrongIds.length);
     since = await spokenCount(page);
     await page.locator('#dictation-practice-next').click();
     assert.ok(wrongIds.includes(await nextQuestion(page, since)));
@@ -219,7 +221,7 @@ try {
     await page.getByRole('button', { name: 'Xoá từ airport' }).click();
     await page.locator('#dictation-word-airport').waitFor({ state: 'detached' });
     await page.locator('#dictation-words-view-listen').click();
-    await page.getByText('5 in pool', { exact: true }).waitFor();
+    await poolSize(page, 5);
     for (let i = 0; i < 6; i++) {
       assert.equal(await choose(page, 'airport').count(), 0, 'removed word is neither asked nor offered');
       await page.locator('#dictation-practice-next').click();
@@ -236,7 +238,7 @@ try {
       [['river', true], ['bridge', true], ['garden', false], ['market', true]]);
     const { context, page, errors } = await open(data);
     await page.locator('#dictation-practice-new').click();
-    await page.getByText('1 in pool', { exact: true }).waitFor();
+    await poolSize(page, 1);
     await page.waitForFunction(() => window.__spoken.at(-1)?.text === 'station');
     assert.equal(await cards(page).count(), 4, 'wrong choices come from the other saved words');
     await choose(page, 'station').click();
