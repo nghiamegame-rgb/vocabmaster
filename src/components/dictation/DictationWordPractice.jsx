@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, Check, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
@@ -277,6 +277,16 @@ export default function DictationWordPractice({ store }) {
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+              <button
+                id="dictation-practice-master"
+                type="button"
+                onClick={() => { picker.master(round.correct.id); game.handleNext(); }}
+                title="Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần"
+                className="vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold bg-[var(--sb-forest-soft)] hover:bg-[var(--sb-paper-deep)] border-2 border-[var(--sb-forest)] text-[var(--sb-forest-text)]"
+              >
+                <Check size={16} aria-hidden="true" />
+                <span>Đã thuộc</span>
+              </button>
               <button
                 id="dictation-practice-mask-toggle"
                 type="button"

@@ -261,3 +261,80 @@ test('words-masked preference: default off, parses only on/off, survives garbage
   assert.equal(writeDictationWordsMasked(broken, true), false);
   assert.equal(writeDictationWordsMasked(null, true), false);
 });
+
+test('picker.master: mastered word appears only once in group, others keep 3 passes, status updates', () => {
+  const words = ['a', 'b', 'c', 'd'].map(w => word(w));
+  const picker = createWordPicker();
+  // No-op before any group exists.
+  picker.master('a');
+  assert.equal(picker.status().done, 0);
+
+  const first = picker.next(words, null).id;
+  assert.equal(picker.status().done, 0);
+  // No-op for an id outside the current group.
+  picker.master('not-in-group');
+  assert.equal(picker.status().done, 0);
+
+  picker.master(first);
+  assert.equal(picker.status().done, 1, 'mastered word counts as done immediately');
+
+  // Finish the remaining picks of group 1: 1 (first) + 3 * 3 (others) = 10 picks total, 9 left.
+  const counts = { [first]: 1 };
+  let prev = first;
+  for (let i = 0; i < 9; i++) {
+    assert.equal(picker.status().group, 1);
+    prev = picker.next(words, prev).id;
+    counts[prev] = (counts[prev] || 0) + 1;
+  }
+  assert.equal(counts[first], 1, 'mastered word never repeats in the same group');
+  for (const w of words) {
+    if (w.id !== first) assert.equal(counts[w.id], GROUP_PASSES, `${w.id} still heard ${GROUP_PASSES} times`);
+  }
+  assert.equal(picker.status().done, 4, 'all 4 words done at end of group');
+});
+
+test('picker.master: mastering the last word of a group moves cleanly to the next group', () => {
+  const words = Array.from({ length: 6 }, (_, i) => word(`w${i}`));
+  const picker = createWordPicker(Math.random, { groupSize: 3, passes: 3 });
+  let prev = null;
+  // Master all 3 words of group 1 on their first appearance.
+  for (let i = 0; i < 3; i++) {
+    const picked = picker.next(words, prev);
+    assert.equal(picker.status().group, 1);
+    picker.master(picked.id);
+    assert.equal(picker.status().done, i + 1);
+    prev = picked.id;
+  }
+  // Next pick starts group 2 cleanly.
+  const nextGroupWord = picker.next(words, prev);
+  assert.ok(nextGroupWord);
+  assert.equal(picker.status().group, 2);
+  assert.equal(picker.status().done, 0);
+});
+
+test('picker.master: 1-word pool starts fresh group without error or infinite loop', () => {
+  const words = [word('solo')];
+  const picker = createWordPicker();
+  for (let i = 0; i < 5; i++) {
+    const picked = picker.next(words, i === 0 ? null : 'solo');
+    assert.equal(picked.id, 'solo');
+    picker.master('solo');
+    assert.equal(picker.status().done, 1);
+  }
+});
+
+test('picker.master: overrides a prior wrong answer (record false) in the same group', () => {
+  const words = ['alpha', 'bravo', 'charlie', 'delta', 'echo'].map(w => word(w));
+  const picker = createWordPicker();
+  const target = picker.next(words, null).id;
+  picker.record(target, false);
+  picker.master(target);
+  assert.equal(picker.status().done, 1);
+  let prev = target;
+  // Remaining picks in group 1: 4 words * 3 passes = 12 picks.
+  for (let i = 0; i < 12; i++) {
+    prev = picker.next(words, prev).id;
+    assert.notEqual(prev, target, 'mastered word does not return even after wrong answer');
+  }
+  assert.equal(picker.status().done, 5);
+});

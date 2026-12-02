@@ -120,6 +120,13 @@ export function createWordPicker(random = Math.random, {
       queue = queue.filter(q => q !== id);
       queue.splice(Math.min(WRONG_GAP, queue.length), 0, id);
     },
+    /** Mark a word as already known for the current group (no more repeats in this group). */
+    master(id) {
+      const entry = group.get(id);
+      if (!entry) return;
+      entry.need = entry.seen;
+      queue = queue.filter(q => q !== id);
+    },
     /** Current group: number, total groups in the pool, words in it, words finished. */
     status() {
       const size = group.size;
