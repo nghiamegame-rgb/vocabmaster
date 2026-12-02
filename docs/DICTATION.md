@@ -31,11 +31,14 @@ Snapshot `{ sentences, words }`. Bản ghi **không bao giờ bị xoá khỏi m
 
 ```
 { id /* = normalizeWord(word), chữ thường */, word /* dạng hiển thị */, sentenceId /* '' ở bản ghi mới */, sentence /* '' ở bản ghi mới */,
-  lessonTitle /* '' ở bản ghi mới */, savedAt, updatedAt, deletedAt?, listen?: { [deviceId]: { correct, wrong } } }
+  lessonTitle /* '' ở bản ghi mới */, savedAt, updatedAt, deletedAt?, listen?: { [deviceId]: { correct, wrong } },
+  level? /* 1–5 */, currentStreak? /* ≥ 0 */, levelAt? /* ms */, hardMarked? /* boolean */, hardAt? /* ms */ }
 ```
 
+- Level/sao (nhánh `feat/dictation-level-star`, mục 15): thiếu trường = L1, streak 0, không sao; không migrate.
+
 - Từ nhánh `feat/dictation-levels-simple-words` (26/11): từ lưu mới để rỗng `''` cho `sentenceId`, `sentence`, `lessonTitle` (giữ nguyên schema và cấu trúc Google Sheet, không cần đổi Apps Script). Từ cũ có sẵn câu gốc/tên bài không bị migrate hay xoá trường cũ; giao diện chỉ không hiển thị các trường đó.
-- Lưu lại một từ đã xoá dùng cùng `id`: bỏ `deletedAt`, tăng `updatedAt`, giữ bộ đếm `listen`.
+- Lưu lại một từ đã xoá dùng cùng `id`: bỏ `deletedAt`, tăng `updatedAt`, giữ bộ đếm `listen`; level/sao về mặc định (ghi `level:1, currentStreak:0, hardMarked:false` kèm `levelAt`/`hardAt` mới để bản cũ không thắng khi gộp).
 - `deviceId` là chuỗi ngẫu nhiên riêng của từng trình duyệt (`vocabmaster_dictation_device`).
 
 ## 3. Quy tắc chấm (dictationCheck.js)
@@ -61,6 +64,7 @@ Snapshot `{ sentences, words }`. Bản ghi **không bao giờ bị xoá khỏi m
 
 - Phần nội dung của mỗi bản ghi: bản nào có `updatedAt` lớn hơn thắng. Khi bằng nhau thì so JSON chuẩn hoá để chọn, nên kết quả không phụ thuộc thứ tự. Vì vậy xoá (cập nhật mới hơn) thắng bản cũ chưa xoá, và thiết bị cũ không hồi sinh được dữ liệu.
 - `lastResult`: bản có `lastResultAt` lớn hơn thắng.
+- Từ: hai nhóm riêng, thắng theo thời gian riêng, không dùng/không tăng `updatedAt`: nhóm level `{level, currentStreak, levelAt}` và nhóm sao `{hardMarked, hardAt}`. Bản có `*At` lớn hơn thắng cả nhóm; bằng nhau so JSON chuẩn hoá; một bên thiếu nhóm (bản ghi/app cũ) thì lấy nhóm của bên có.
 - `attempts` và `listen`: lấy max theo từng `deviceId`. Lượt của hai thiết bị được cộng dồn, gửi lại không bị đếm gấp đôi.
 - Phép hợp nhất có tính giao hoán và lặp lại không đổi kết quả (đã kiểm tra trong test). Hàm trong Apps Script được test là cho kết quả giống hệt hàm phía web.
 
@@ -218,3 +222,21 @@ Mục đích: dùng prompt "AI Words" của VSTEP Owl (lưu từ khi nghe chép 
 - Lưu: `dictationModel.js::saveWords` + `useDictationStore().importWords(list)` lưu cả danh sách trong **một** lần ghi; từ đã có (kể cả khác hoa/thường) được đếm "đã có", không ghi đè. Đồng bộ như lưu từ bằng tay. Cụm nhiều từ (vd "go to bed") được lưu nguyên cụm.
 
 **Test:** `dictation-word-import` (Node). Đã render `DictationWords` + `useDictationStore` thật trong jsdom: dán 8 mục JSON → lưu 8 từ vào `vocabmaster_dictation_data`, dán lại → "0 mới, 8 đã có". **Chưa** có test Playwright, chưa thử với JSON thật từ chatbot.
+
+## 15. Level L1–L5 và dấu sao cho "Từ đã lưu" (02/12/2026 — nhánh `feat/dictation-level-star`, chưa ghép `main`, chưa deploy)
+
+Chỉ áp dụng cho **từ đã lưu** của Dictation; câu/bài không đổi. Kho Vocabulary (`useVocabStore.js`) không bị sửa.
+
+- **Luật level** (`dictationModel.js::nextWordLevel` / `recordWordLevel`): ngưỡng chép từ Vocabulary `{1:2, 2:4, 3:8, 4:15}` (`WORD_LEVEL_UP_THRESHOLD`). Đúng → streak +1, đạt ngưỡng thì lên một cấp và streak về 0; L5 đúng chỉ tăng streak. Sai → giảm một cấp (tối thiểu L1), streak về 0. Ghi `levelAt = max(now, levelAt cũ + 1)`, không đụng `updatedAt`.
+- Chỉ **Dictation → Từ đã lưu → Luyện nghe** đổi level: `store.recordWordListen(id, đúng/sai, { level: true })` ghi bộ đếm `listen` và level trong **một** lần ghi. Nguồn "Từ chép chính tả" của tab Listening vẫn gọi `recordWordListen(id, đúng/sai)` không có tùy chọn → chỉ cộng bộ đếm như trước (mục 9).
+- **Sao** (`toggleWordHard`): bật/tắt `hardMarked`, ghi `hardAt` mới. Bỏ sao lưu `hardMarked:false` (không xoá trường) để sao cũ ở thiết bị khác không sống lại.
+- **Giao diện:** Luyện nghe có hàng chip `All Levels (n) · L1 New · L2 Familiar · L3 Learning · L4 Proficient · L5 Mastered` (`#dictation-practice-level-all|1..5`, số đếm trên toàn bộ từ đã lưu) và công tắc "Chỉ từ khó ⭐" (`#dictation-practice-hard`). Pool = giao của level, sao, "hay nghe sai", "Chưa luyện" (`dictationPractice.js::filterPracticeWords`, số đếm ở `practiceFilterOptions`); `resetKey` gồm cả bốn bộ lọc. Sau khi trả lời, khung kết quả hiện badge `L{n}` (`#dictation-practice-level-badge`, level đã cập nhật) và nút sao (`#dictation-practice-star`); trước khi trả lời không hiện để không lộ đáp án. Danh sách: mỗi thẻ có badge `L{n}` và nút sao (`aria-pressed`, `aria-label` "Đánh dấu từ khó: …"/"Bỏ đánh dấu từ khó: …"). Chip/công tắc/nút sao cao ≥ 44 px trên điện thoại, chữ 14 px.
+- **Đồng bộ:** `validateDictationWord`/`mergeDictationWord` và `dictValidateWord`/`dictMergeWord` cập nhật giống hệt nhau (mục 5). Validate: `level` nguyên 1..5, `currentStreak` nguyên ≥ 0, `levelAt`/`hardAt` là thời gian hợp lệ, `hardMarked` boolean; đều tùy chọn. **Không** đổi `DICT_COLS`, tiêu đề/thứ tự cột, tên tab, `DICT_SCHEMA` (=1): trường mới nằm trong cột JSON cuối.
+
+### Việc phải làm khi triển khai (KHÔNG tự động)
+
+1. **Trước khi ghép nhánh vào `main`:** mở dự án Apps Script Dictation, dán lại **toàn bộ** `dictation-apps-script.js`, Triển khai → Quản lý triển khai → sửa → **Phiên bản mới** (giữ nguyên URL). Apps Script cũ không biết các trường mới nên sẽ cắt mất level/sao khi lưu (dữ liệu không hỏng nhưng level/sao không lên Sheet, và web sẽ đẩy lại mỗi lần đồng bộ).
+2. Ghép/deploy web.
+3. **Ctrl+F5 trên mọi thiết bị/tab.** Tab cũ chưa tải lại gửi bản thiếu level/sao; Apps Script mới thấy bản gửi lên thiếu dữ liệu đang có trên Sheet và trả **conflict** (an toàn, không mất dữ liệu) cho đến khi tải lại trang.
+
+**Test:** Node `dictation-level-star` (luật level kể cả ngưỡng/L1 sai/L5 đúng; gộp hai thiết bị; bản cũ thiếu trường; bỏ sao rồi gộp với bản có sao cũ; lưu lại từ đã xoá; validate; hàm lọc; so sánh từng kết quả gộp/validate với `dictation-apps-script.js` thật nạp trong VM; backend giữ trường mới và từ chối bản thiếu). Trình duyệt `dictation-level-star-browser` (chip level, công tắc sao, L1→L2 sau 2 lần đúng, sai giảm cấp, sao ở Luyện nghe và Danh sách, tải lại vẫn giữ, chip/công tắc ≥ 44 px ở 375 px). **Chưa kiểm tra:** đồng bộ thật với Google Sheet (chỉ mô phỏng), điện thoại thật.

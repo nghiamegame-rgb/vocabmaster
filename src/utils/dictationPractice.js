@@ -9,19 +9,28 @@ export const MAX_CHOICES = 4;
 const heardWrong = word => listenTotals(word).wrong > 0;
 const neverPractised = word => { const t = listenTotals(word); return t.correct + t.wrong === 0; };
 
-/** What the filter panel can offer. */
+/** Saved-word level; words saved before levels existed are L1. */
+export const wordLevel = word => word?.level || 1;
+
+/** What the filter panel can offer (counts over all saved words). */
 export function practiceFilterOptions(words) {
+  const levelCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const word of words) levelCounts[wordLevel(word)] += 1;
   return {
     wrongCount: words.filter(heardWrong).length,
     newCount: words.filter(neverPractised).length,
+    hardCount: words.filter(word => word.hardMarked === true).length,
+    levelCounts,
   };
 }
 
-/** Words matching every active filter. */
-export function filterPracticeWords(words, { wrongOnly = false, newOnly = false } = {}) {
+/** Words matching every active filter (level: null = all levels). */
+export function filterPracticeWords(words, { wrongOnly = false, newOnly = false, level = null, hardOnly = false } = {}) {
   return words.filter(word =>
     (!wrongOnly || heardWrong(word))
-    && (!newOnly || neverPractised(word)));
+    && (!newOnly || neverPractised(word))
+    && (level === null || wordLevel(word) === level)
+    && (!hardOnly || word.hardMarked === true));
 }
 
 /** Words studied together before moving on (smaller pools use every word). */

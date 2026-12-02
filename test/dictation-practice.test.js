@@ -108,7 +108,7 @@ test('filters: heard wrong, never practised (combined as an intersection)', () =
     word('d'),
   ];
   const options = practiceFilterOptions(words);
-  assert.deepEqual(options, { wrongCount: 1, newCount: 2 });
+  assert.deepEqual(options, { wrongCount: 1, newCount: 2, hardCount: 0, levelCounts: { 1: 4, 2: 0, 3: 0, 4: 0, 5: 0 } });
   assert.deepEqual(ids(filterPracticeWords(words)), ['a', 'b', 'c', 'd']);
   assert.deepEqual(ids(filterPracticeWords(words, { wrongOnly: true })), ['c']);
   assert.deepEqual(ids(filterPracticeWords(words, { newOnly: true })), ['a', 'd']);
@@ -116,7 +116,7 @@ test('filters: heard wrong, never practised (combined as an intersection)', () =
 });
 
 test('missing data: filters are not offered and nothing breaks', () => {
-  assert.deepEqual(practiceFilterOptions([]), { wrongCount: 0, newCount: 0 });
+  assert.deepEqual(practiceFilterOptions([]), { wrongCount: 0, newCount: 0, hardCount: 0, levelCounts: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 } });
   const bare = [{ id: 'x', word: 'x' }, { id: 'y', word: 'y', listen: {} }, { id: 'z', word: 'z', listen: { d: {} } }];
   const options = practiceFilterOptions(bare);
   assert.equal(options.wrongCount, 0);
