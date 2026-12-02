@@ -14,6 +14,7 @@ import {
 import {
   DEFAULT_WORD_KEYS, WORD_SHORTCUT_ACTIONS, formatComboLabel, isModifierOnlyEvent,
   matchWordShortcut, normalizeEventToCombo, readDictationWordKeys, validateWordShortcut,
+  PLAIN_KEY_CHOICES, UNREADABLE_KEY_ERROR,
   writeDictationWordKeys,
 } from '../../utils/dictationWordKeys';
 
@@ -219,11 +220,23 @@ export default function DictationWordPractice({ store }) {
     setShortcutError('');
   }
 
+  /** Validates and saves a key for an action; on refusal the error shows and the change mode stays open. */
+  function assignShortcut(actionId, combo) {
+    const check = validateWordShortcut(combo, actionId, shortcuts);
+    if (!check.ok) { setShortcutError(check.error); return; }
+    const next = { ...shortcuts, [actionId]: check.combo };
+    setShortcuts(next);
+    writeDictationWordKeys(safeLocalStorage(), next);
+    setCapturingId(null);
+    setShortcutError('');
+  }
+
   useEffect(() => {
     shortcutStateRef.current = {
       hasWords: words.length > 0,
       shortcuts,
       capturingId,
+      assign: assignShortcut,
       actions: {
         replay: () => { if (round && !answered) game.handleReplay(); },
         star0: () => { const card = round?.cards?.[0]; if (card) store.toggleWordHard(card.id); },
@@ -243,32 +256,27 @@ export default function DictationWordPractice({ store }) {
       if (!state?.hasWords) return;
 
       if (state.capturingId) {
-        if (event.isComposing || event.key === 'Process') return;
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
+        if (isModifierOnlyEvent(event)) return;
+        // Keyboard users can still Tab to the key buttons below and press them.
+        if (event.key === 'Tab') return;
+        if ((event.key === 'Enter' || event.key === ' ') && event.target?.closest?.('[data-shortcut-choice]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const combo = normalizeEventToCombo(event);
+        if (event.key === 'Escape' || combo === 'Escape') {
           setCapturingId(null);
           setShortcutError('');
           return;
         }
-        if (isModifierOnlyEvent(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        const combo = normalizeEventToCombo(event);
-        const check = validateWordShortcut(combo, state.capturingId, state.shortcuts);
-        if (!check.ok) {
-          setShortcutError(check.error);
+        if (!combo && (event.key === 'Process' || event.isComposing)) {
+          setShortcutError(UNREADABLE_KEY_ERROR);
           return;
         }
-        const next = { ...state.shortcuts, [state.capturingId]: check.combo };
-        setShortcuts(next);
-        writeDictationWordKeys(safeLocalStorage(), next);
-        setCapturingId(null);
-        setShortcutError('');
+        state.assign(state.capturingId, combo);
         return;
       }
 
-      if (event.isComposing || event.key === 'Process' || event.repeat || event.metaKey) return;
+      if (event.isComposing || event.repeat || event.metaKey) return;
       const target = event.target;
       const hasCtrlOrAlt = Boolean(event.ctrlKey || event.altKey);
       if (hasCtrlOrAlt) {
@@ -495,14 +503,7 @@ export default function DictationWordPractice({ store }) {
               >
                 <span className="text-sm font-semibold text-[var(--sb-ink)] min-w-0">{action.label}</span>
                 <div className="flex items-center gap-2 ml-auto shrink-0 max-w-full flex-wrap justify-end">
-                  {isCapturing ? (
-                    <span
-                      id={`dictation-shortcut-prompt-${action.id}`}
-                      className="text-xs font-semibold text-[var(--sb-terracotta-text)]"
-                    >
-                      Nhấn tổ hợp phím mới… (Esc để hủy)
-                    </span>
-                  ) : (
+                  {!isCapturing && (
                     <kbd
                       id={`dictation-shortcut-kbd-${action.id}`}
                       className="px-2 py-1 rounded-lg bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink)] text-xs font-bold whitespace-nowrap"
@@ -527,19 +528,44 @@ export default function DictationWordPractice({ store }) {
                     {isCapturing ? 'Hủy' : 'Đổi'}
                   </button>
                 </div>
+                {isCapturing && (
+                  <div className="basis-full min-w-0 space-y-2 pt-1">
+                    <p id={`dictation-shortcut-prompt-${action.id}`} className="text-sm font-semibold text-[var(--sb-terracotta-text)]">
+                      Nhấn MỘT phím (số, mũi tên, Enter, / ; [ ] \ = `) — không cần Ctrl/Alt. Esc để hủy.
+                    </p>
+                    {shortcutError && (
+                      <p
+                        id="dictation-shortcut-error" role="alert"
+                        className="px-3 py-2 rounded-xl bg-[var(--sb-berry-soft)] border border-[var(--sb-berry)] text-sm font-semibold text-[var(--sb-berry-text)]"
+                      >
+                        {shortcutError}
+                      </p>
+                    )}
+                    <div id={`dictation-shortcut-choices-${action.id}`} role="group" aria-label={`Chọn phím cho "${action.label}"`} className="flex flex-wrap gap-1.5">
+                      {PLAIN_KEY_CHOICES.map(key => {
+                        const check = validateWordShortcut(key, action.id, shortcuts);
+                        const owner = check.reason === 'duplicate' ? WORD_SHORTCUT_ACTIONS.find(a => a.id === check.conflictWith)?.label : '';
+                        const label = formatComboLabel(key);
+                        return (
+                          <button
+                            key={key} type="button" data-shortcut-choice={key} disabled={!check.ok}
+                            onClick={() => assignShortcut(action.id, key)}
+                            aria-label={owner ? `Phím ${label}, đang dùng cho ${owner}` : `Gán phím ${label}`}
+                            title={owner ? `Đang dùng cho ${owner}` : `Gán phím ${label}`}
+                            className="vm-btn inline-flex flex-col items-center justify-center min-h-[44px] min-w-[44px] px-2 py-1 rounded-xl border border-[var(--sb-ink-border)] bg-[var(--sb-paper-card)] hover:bg-[var(--sb-paper-deep)] text-[var(--sb-ink)] text-sm font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <span>{label}</span>
+                            {owner && <span className="text-[11px] font-semibold text-[var(--sb-ink-soft)] leading-tight">đang dùng cho {owner}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </li>
             );
           })}
         </ul>
-        {shortcutError && (
-          <p
-            id="dictation-shortcut-error"
-            role="alert"
-            className="mt-3 px-3 py-2 rounded-xl bg-[var(--sb-berry-soft)] border border-[var(--sb-berry)] text-xs font-semibold text-[var(--sb-berry-text)]"
-          >
-            {shortcutError}
-          </p>
-        )}
         <div className="mt-3 pt-3 border-t border-[var(--sb-ink-faint)] flex items-center justify-between gap-2 flex-wrap">
           <p className="text-xs text-[var(--sb-ink-soft)]">Lưu trên máy này. Phím đơn chạy khi con trỏ ở ô gõ hoặc không ở nút nào; phím chữ không dùng được vì sẽ gõ vào ô.</p>
           <button

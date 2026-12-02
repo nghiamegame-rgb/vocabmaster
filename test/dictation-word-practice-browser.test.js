@@ -625,7 +625,9 @@ try {
     // Start editing toggleMask, verify prompt, test Esc cancels cleanly.
     await page.locator('#dictation-shortcut-edit-toggleMask').click();
     await page.locator('#dictation-shortcut-prompt-toggleMask').waitFor();
-    assert.match(await page.locator('#dictation-shortcut-prompt-toggleMask').innerText(), /Nhấn tổ hợp phím mới… \(Esc để hủy\)/);
+    const promptText = await page.locator('#dictation-shortcut-prompt-toggleMask').innerText();
+    assert.equal(promptText, 'Nhấn MỘT phím (số, mũi tên, Enter, / ; [ ] \\ = `) — không cần Ctrl/Alt. Esc để hủy.');
+    assert.doesNotMatch(promptText, /tổ hợp/);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 0);
     assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), '↑');
@@ -633,9 +635,13 @@ try {
     // Reject plain letter, disallowed plain key (Space), duplicate (1), and browser-forbidden combos (Ctrl+T, F5).
     await page.locator('#dictation-shortcut-edit-toggleMask').click();
     await page.keyboard.press('KeyK');
-    assert.match(await page.locator('#dictation-shortcut-error').innerText(), /Phím chữ sẽ bị gõ vào ô/);
+    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Chữ cái sẽ bị gõ vào ô. Hãy chọn số, mũi tên hoặc Enter, hoặc bấm vào một phím bên dưới.');
+    // The error sits inside the row being changed (not at the bottom of the panel), and the row stays in change mode.
+    assert.equal(await page.locator('#dictation-shortcut-row-toggleMask #dictation-shortcut-error[role="alert"]').count(), 1);
+    assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 1, 'still changing after a refused key');
     await page.keyboard.press('Space');
-    assert.match(await page.locator('#dictation-shortcut-error').innerText(), /không dùng làm phím đơn/);
+    assert.match(await page.locator('#dictation-shortcut-row-toggleMask #dictation-shortcut-error').innerText(), /^Phím cách không dùng làm phím tắt được\./);
+    assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 1, 'Space (keyup) does not press the Hủy button');
     await page.keyboard.press('Digit1');
     assert.match(await page.locator('#dictation-shortcut-error').innerText(), /Sao ô 1/);
     await page.evaluate(() => {
@@ -696,6 +702,91 @@ try {
     assert.equal(await page.locator('#dictation-practice-group').innerText().then(t => t.includes('xong 0/5')), true, 'Ctrl/Alt shortcut ignored inside another field');
     await page.locator('#voice-settings-toggle').click();
 
+    // (g) One plain key changes a shortcut at once: real keys, the on-screen key row, input-method events.
+    {
+      const rowKbd = id => page.locator(`#dictation-shortcut-kbd-${id}`).innerText();
+      const choice = (id, key) => page.locator(`#dictation-shortcut-choices-${id} [data-shortcut-choice="${key}"]`);
+      if (await details.getAttribute('open') === null) await page.locator('#dictation-word-shortcuts-summary').click();
+
+      // Real key "5" → assigned, change mode closes, <kbd> updates.
+      await page.locator('#dictation-shortcut-edit-next').click();
+      await page.keyboard.press('Digit5');
+      assert.equal(await page.locator('#dictation-shortcut-prompt-next').count(), 0);
+      assert.equal(await rowKbd('next'), '5');
+      // Real ArrowLeft.
+      await page.locator('#dictation-shortcut-edit-next').click();
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await rowKbd('next'), '←');
+
+      // On-screen key row: keys used by another action are disabled with a note; a click assigns at once.
+      await page.locator('#dictation-shortcut-edit-next').click();
+      const keyRow = page.locator('#dictation-shortcut-choices-next');
+      assert.equal(await keyRow.locator('[data-shortcut-choice]').count(), 22, '0–9, Enter, 4 arrows, / ; [ ] \\ = `');
+      assert.equal(await choice('next', '1').isDisabled(), true, '1 is "Sao ô 1"');
+      assert.match(await choice('next', '1').innerText(), /đang dùng cho Sao ô 1/);
+      assert.equal(await choice('next', 'Enter').isDisabled(), true);
+      assert.equal(await choice('next', 'ArrowLeft').isDisabled(), false, 'its own key stays selectable');
+      for (const b of await keyRow.locator('[data-shortcut-choice]').all()) assert.ok((await b.boundingBox()).height >= 44);
+      await choice('next', '7').click();
+      assert.equal(await page.locator('#dictation-shortcut-prompt-next').count(), 0);
+      assert.equal(await rowKbd('next'), '7');
+
+      // New key runs "Bỏ qua", the old ones do not.
+      await input.focus();
+      let since = await spokenCount(page);
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(400);
+      assert.equal(await spokenCount(page), since, 'old keys ← / ↓ no longer skip');
+      await page.keyboard.press('Digit7');
+      await nextQuestion(page, since);
+      assert.equal(await input.inputValue(), '', '7 is not typed into the box');
+
+      // Input-method (Telex/VNI) events while changing: key "Process" read from code.
+      const ime = init => page.evaluate(i => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...i })), init);
+      await page.locator('#dictation-shortcut-edit-star3').click();
+      await ime({ key: 'Process', code: 'KeyH', keyCode: 229 });
+      assert.match(await page.locator('#dictation-shortcut-row-star3 #dictation-shortcut-error').innerText(), /^Chữ cái sẽ bị gõ vào ô/);
+      await ime({ key: 'Process', code: '', keyCode: 229 });
+      assert.equal(await page.locator('#dictation-shortcut-row-star3 #dictation-shortcut-error').innerText(),
+        'Không đọc được phím này. Hãy chuyển bộ gõ sang tiếng Anh hoặc bấm vào một phím bên dưới.');
+      await ime({ key: 'Process', code: 'Digit5', keyCode: 229 });
+      assert.equal(await page.locator('#dictation-shortcut-prompt-star3').count(), 0);
+      assert.equal(await rowKbd('star3'), '5');
+      await page.locator('#dictation-shortcut-edit-toggleMask').click();
+      await ime({ key: 'Process', code: 'Enter', keyCode: 229 });
+      assert.match(await page.locator('#dictation-shortcut-row-toggleMask #dictation-shortcut-error').innerText(), /Nghe lại/, 'Enter read from code (taken by Nghe lại)');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 0, 'Esc cancels');
+      assert.equal(await rowKbd('toggleMask'), '/');
+
+      // Main shortcuts under an input method: not composing → runs by code; composing → never.
+      await input.focus();
+      const star3 = () => page.evaluate(() => {
+        const id = document.getElementById('dictation-card-3')?.getAttribute('aria-label')?.replace('Choose ', '').toLowerCase();
+        return JSON.parse(localStorage.getItem('vocabmaster_dictation_data')).words.find(w => w.id === id)?.hardMarked === true;
+      });
+      const before = await star3();
+      await ime({ key: 'Process', code: 'Digit5', keyCode: 229, isComposing: true });
+      assert.equal(await star3(), before, 'composing: no shortcut');
+      since = await spokenCount(page);
+      await ime({ key: 'Process', code: 'Digit7', keyCode: 229, isComposing: true });
+      await page.waitForTimeout(400);
+      assert.equal(await spokenCount(page), since, 'composing: no skip');
+      await ime({ key: 'Process', code: 'Digit5', keyCode: 229 });
+      assert.equal(await star3(), !before, 'Process + Digit5 (not composing) runs "Sao ô 4"');
+      await ime({ key: 'Process', code: 'Digit5', keyCode: 229 });
+      assert.equal(await star3(), before);
+
+      // Kept after reload.
+      await page.reload();
+      await page.locator('#nav-tab-dictation').click();
+      await page.locator('#dictation-section-words').click();
+      await page.waitForFunction(() => window.__spoken.length >= 1);
+      assert.equal(await page.locator('#dictation-shortcut-kbd-next').textContent(), '7');
+      assert.equal(await page.locator('#dictation-shortcut-kbd-star3').textContent(), '5');
+    }
+
     // Reset to defaults restores plain-key defaults (ArrowUp, ArrowRight, etc.) and clears legacy key.
     await page.locator('#dictation-word-shortcuts-summary').click();
     await page.locator('#dictation-shortcuts-reset').click();
@@ -752,6 +843,21 @@ try {
     for (const c of m.cards) assert.ok(c.fits && c.height >= 96 && c.width >= 110, `${width}px: ${JSON.stringify(c)}`);
     for (const t of m.targets) assert.ok(t.h >= 44, `${width}px: ${t.sel} height ${t.h}px < 44px`);
     assert.notEqual(m.focused, 'dictation-practice-input', 'phone default: keyboard stays closed');
+    // Change mode with the on-screen key row and an error open: still no sideways scrolling, keys ≥ 44 px.
+    await page.locator('#dictation-shortcut-edit-master').click();
+    await page.locator('#dictation-shortcut-choices-master [data-shortcut-choice="Enter"]').waitFor();
+    await page.locator('#dictation-shortcut-edit-master').press('h');
+    await page.locator('#dictation-shortcut-row-master #dictation-shortcut-error').waitFor();
+    const picker = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      keys: [...document.querySelectorAll('#dictation-shortcut-choices-master [data-shortcut-choice]')].map(b => {
+        const r = b.getBoundingClientRect(); return { h: r.height, w: r.width, right: r.right };
+      }),
+    }));
+    assert.ok(picker.overflow <= 0, `${width}px: change mode overflows by ${picker.overflow}px`);
+    for (const k of picker.keys) assert.ok(k.h >= 44 && k.w >= 44 && k.right <= width, `${width}px key ${JSON.stringify(k)}`);
+    await page.locator('#dictation-shortcut-choices-master [data-shortcut-choice="9"]').tap();
+    assert.equal(await page.locator('#dictation-shortcut-kbd-master').innerText(), '9', 'tap on a key assigns it');
     if (shots) { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `practice-${width}.png`), fullPage: true }); }
     assert.deepEqual(errors, []);
     assert.deepEqual(consoleErrors, []);
