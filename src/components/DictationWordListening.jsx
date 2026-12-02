@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Volume2, ChevronRight, RotateCcw, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
 import { speakWithSettings } from '../utils/voiceSpeech';
+import { formatVoiceStatus } from '../utils/voiceSelection';
 import { normalizeWord } from '../utils/dictationCheck';
 import { listenTotals } from '../utils/dictationSyncMerge';
 import { createWordPicker } from '../utils/dictationPractice';
@@ -22,6 +23,7 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
   const [typed, setTyped] = useState('');
   const [answer, setAnswer] = useState(null); // null | 'correct' | 'wrong'
   const [playCount, setPlayCount] = useState(0);
+  const [voiceStatus, setVoiceStatus] = useState('');
   const [picker] = useState(() => createWordPicker());
   const lastRef = useRef(null);
   const audioRef = useRef(null);
@@ -41,6 +43,7 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
     setTyped('');
     setAnswer(null);
     setPlayCount(0);
+    setVoiceStatus('');
   }, [pool, picker]);
 
   // New pool (filter changed, word saved/removed elsewhere): keep the current word if still there.
@@ -51,7 +54,9 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
 
   const speak = useCallback((word, itemKey) => {
     try { audioRef.current?.cancel(); } catch { /* ignore */ }
-    audioRef.current = speakWithSettings(word, { itemKey });
+    const handle = speakWithSettings(word, { itemKey, cycleVoices: true });
+    audioRef.current = handle;
+    setVoiceStatus(formatVoiceStatus(handle.info));
     setPlayCount(c => c + 1);
   }, []);
 
@@ -112,9 +117,14 @@ export default function DictationWordListening({ store, wrongOnly, autoFocusInpu
             <p className="text-[var(--sb-ink-soft)] text-xs uppercase tracking-wider font-semibold mb-1">Nghe và gõ lại từ</p>
             <p className="text-[var(--sb-ink-soft)] italic text-sm">Bấm Nghe lại nếu chưa rõ{playCount > 1 ? ` (×${playCount - 1})` : ''}</p>
           </div>
-          <button id="lr-dictation-replay" type="button" onClick={() => speak(current.word, voiceItem)} className="vm-btn vm-btn-primary flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm shrink-0">
-            <Volume2 size={16} /> Nghe lại
-          </button>
+          <div className="flex flex-col items-center sm:items-end gap-1.5 shrink-0 max-w-full">
+            <button id="lr-dictation-replay" type="button" onClick={() => speak(current.word, voiceItem)} className="vm-btn vm-btn-primary flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm shrink-0">
+              <Volume2 size={16} /> Nghe lại
+            </button>
+            {voiceStatus && (
+              <span id="lr-dictation-voice-status" role="status" title={voiceStatus} className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink-soft)] max-w-[240px] truncate">{voiceStatus}</span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2 min-w-0">
           <input

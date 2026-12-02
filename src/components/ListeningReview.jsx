@@ -239,6 +239,7 @@ export default function ListeningReview({ words, updateWordLevel, dictationStore
     textOf: word => word.english,
     isTypedMatch: (typed, word) => typed.trim().toLowerCase() === word.english.toLowerCase(),
     voiceKey: 'listen',
+    cycleVoices: true,
     // SRS update — same API as Quiz.jsx
     onAnswer: (word, isCorrect) => updateWordLevel(word.english, isCorrect),
     autoFocusInput,
@@ -338,7 +339,7 @@ export default function ListeningReview({ words, updateWordLevel, dictationStore
           ? <StatsBar score={dictScore} total={dictPlayed} />
           : <StatsBar score={game.score} total={game.totalPlayed} />}
         <AutoFocusToggle id="lr-autofocus-toggle" enabled={autoFocusInput} onToggle={toggleAutoFocus} />
-        <VoiceSettings />
+        <VoiceSettings multiVoice />
       </div>
 
       {source === 'dictation' && dictationStore ? (
@@ -501,6 +502,7 @@ export default function ListeningReview({ words, updateWordLevel, dictationStore
             answered={answered}
             replayId="replay-audio-btn"
             onReplay={game.handleReplay}
+            voiceStatus={game.voiceStatus}
             inputId="listening-type-answer"
             inputRef={inputRef}
             value={game.typingInput}

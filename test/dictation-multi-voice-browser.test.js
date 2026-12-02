@@ -1,6 +1,6 @@
 // Browser test: Dictation multi-voice checkbox list, priority ordering, Replay rotation
 // (1 -> 2 -> 3 -> 1, reset on new sentence/word), preview buttons, legacy migration,
-// reload persistence, cancel() before speak(), Listening/Grammar unaffected, mobile 375/320px.
+// reload persistence, cancel() before speak(), Listening shares the settings, Grammar unaffected, mobile 375/320px.
 // Run: node test/dictation-multi-voice-browser.test.js
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
@@ -233,16 +233,16 @@ try {
   assert.equal(await row(V_US).locator('[data-voice-priority]').inputValue(), '1');
   assert.equal(await row(V_UK_M).locator('[data-voice-priority]').inputValue(), '2');
 
-  // ── 8. Listening Review stays single-voice <select> (does NOT rotate) ──
+  // ── 8. Listening Review shares the same settings: checklist + rotation (details: listening-multi-voice-browser.test.js) ──
   await page.locator('#nav-tab-listening').click();
   await page.locator('#listening-next-btn').waitFor();
   await page.locator('#voice-settings-toggle').click();
-  await page.locator('#voice-select').waitFor();
-  assert.equal(await page.locator('#voice-checklist').count(), 0, 'Listening keeps single <select>');
-  assert.equal(await page.locator('#listening-voice-status').count(), 0, 'Listening has no multi-voice badge');
+  await page.locator('#voice-checklist').waitFor();
+  assert.equal(await page.locator('#voice-select').count(), 0, 'Listening now shows the multi-voice checklist');
+  await page.waitForFunction(() => document.getElementById('listening-voice-status')?.innerText?.includes('Giọng 1/2'));
   const lr1 = await speech(() => page.locator('#replay-audio-btn').click());
   const lr2 = await speech(() => page.locator('#replay-audio-btn').click());
-  assert.deepEqual([lr1.voice, lr2.voice], [V_US, V_US], 'Listening uses priority-1 voice without rotating');
+  assert.deepEqual([lr1.voice, lr2.voice], [V_UK_M, V_US], 'Listening rotates the shared order (auto-play was voice 1)');
 
   // ── 9. Mobile 375px and 320px: no horizontal overflow ──
   await page.locator('#nav-tab-dictation').click();
@@ -263,7 +263,7 @@ try {
   assert.deepEqual(errors, []);
   assert.deepEqual(consoleErrors, []);
   await context.close();
-  console.log('PASS: Dictation multi-voice checklist, priority ordering, 1→2→3→1 Replay rotation, reset on new sentence/word, previews, legacy migration, reload persistence, cancel(), Listening unchanged, mobile 375/320px.');
+  console.log('PASS: Dictation multi-voice checklist, priority ordering, 1→2→3→1 Replay rotation, reset on new sentence/word, previews, legacy migration, reload persistence, cancel(), Listening shares settings, mobile 375/320px.');
 } finally {
   await browser?.close();
   await server.close();

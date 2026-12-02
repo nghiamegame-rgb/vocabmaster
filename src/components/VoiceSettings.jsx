@@ -224,7 +224,7 @@ export default function VoiceSettings({ multiVoice = false }) {
               <p>Bấm Nghe lại sẽ tự chuyển sang giọng kế tiếp theo thứ tự 1 → 2 → …; sang câu/từ mới sẽ bắt đầu lại từ giọng 1.</p>
             )}
             {saveFailed && <p role="status" className="font-semibold text-[var(--sb-ochre-text)]">Không lưu được cài đặt trên thiết bị này; chỉ dùng tới khi tải lại trang.</p>}
-            <p>{multiVoice ? 'Xoay vòng nhiều giọng áp dụng trong Dictation. Chỉ lưu trên thiết bị này.' : 'Áp dụng cho Dictation và Listening. Chỉ lưu trên thiết bị này.'}</p>
+            <p>{multiVoice ? 'Xoay vòng nhiều giọng áp dụng trong Dictation và Listening. Chỉ lưu trên thiết bị này.' : 'Áp dụng cho Dictation và Listening. Chỉ lưu trên thiết bị này.'}</p>
           </div>
         </section>
       )}

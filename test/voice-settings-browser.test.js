@@ -80,6 +80,7 @@ try {
     await page.waitForTimeout(350);
     await page.screenshot({ path: join(shots, name) });
   }
+  const row = name => page.locator(`[data-voice-row][data-voice-name="${name}"]`);
   const prefs = () => page.evaluate(k => JSON.parse(localStorage.getItem(k) || 'null'), KEY);
   const spokenCount = () => page.evaluate(() => window.__spoken.length);
   const lastSpoken = () => page.evaluate(() => window.__spoken.at(-1));
@@ -110,24 +111,18 @@ try {
 
   // ── 1. Empty list first, voices arrive later ──
   await openPanel();
-  assert.equal(await page.locator('#voice-select').isDisabled(), true);
+  await page.locator('#voice-checklist-empty').waitFor();
   assert.match(await page.locator('#voice-settings-notes').innerText(), /Đang tải danh sách giọng/);
   await page.evaluate(() => window.__loadVoices());
-  await page.waitForFunction(() => !document.getElementById('voice-select').disabled);
-  const options = await page.locator('#voice-select option').allInnerTexts();
-  assert.deepEqual(options, [
-    'Mặc định – Microsoft Zira (Mỹ)',
-    'Microsoft Aria (Mỹ) · Natural',
-    'Microsoft Natasha (Úc) · Natural',
-    'Microsoft David (Mỹ)',
-    'Microsoft Zira (Mỹ)',
-    'Microsoft George (Anh)',
-    'Zarvox (Mỹ)',
-  ]);
+  await page.locator('#voice-checklist').waitFor();
+  assert.equal(await page.locator('[data-voice-row]').count(), 6, 'English voices only');
+  assert.equal(await page.locator('[data-voice-row][data-checked="true"]').count(), 1, 'only the default voice is ticked');
+  assert.equal(await row(ZIRA).getAttribute('data-checked'), 'true', 'default voice is Zira');
   assert.equal(await prefs(), null, 'nothing saved until the user chooses');
 
   // ── 2. Choose voice and speed; preview; Listening uses them ──
-  await page.locator('#voice-select').selectOption({ label: 'Microsoft George (Anh)' });
+  await row(GEORGE).locator('input[type="checkbox"]').check();
+  await row(ZIRA).locator('input[type="checkbox"]').uncheck(); // George is now the only voice
   assert.deepEqual(await prefs(), {
     voiceURI: GEORGE,
     name: GEORGE,
@@ -217,16 +212,18 @@ try {
   await openListening();
   await page.evaluate(() => window.__loadVoices());
   await openPanel();
-  await page.waitForFunction(() => !document.getElementById('voice-select').disabled);
-  assert.equal(await page.locator('#voice-select option:checked').innerText(), 'Microsoft George (Anh)');
+  await page.locator('#voice-checklist').waitFor();
+  assert.equal(await row(GEORGE).getAttribute('data-checked'), 'true');
+  assert.equal(await page.locator('[data-voice-row][data-checked="true"]').count(), 1);
   assert.equal(await page.locator('#voice-rate-value').innerText(), '1.00×');
   await load('phone');
   await openListening();
   await page.evaluate(() => window.__loadVoices());
   await openPanel();
-  await page.waitForFunction(() => !document.getElementById('voice-select').disabled);
+  await page.locator('#voice-checklist').waitFor();
   await page.locator('#voice-exam-toggle').click(); // exam off
-  assert.equal(await page.locator('#voice-select').inputValue(), '', 'falls back to the default option');
+  assert.equal(await row('Samantha').getAttribute('data-checked'), 'true', 'falls back to the default voice');
+  assert.equal(await page.locator('[data-voice-row][data-checked="true"]').count(), 1);
   said = await speech(() => page.locator('#replay-audio-btn').click());
   assert.deepEqual([said.voice, said.rate], ['Samantha', 1]);
   assert.equal((await prefs()).name, GEORGE, 'saved choice kept for the other device');
@@ -252,7 +249,7 @@ try {
   assert.equal(await spokenCount(), 0, 'no browser voice used');
   assert.match(await page.evaluate(() => window.__google.at(-1)), /translate_tts/);
   await openPanel();
-  assert.equal(await page.locator('#voice-select').isDisabled(), true);
+  await page.locator('#voice-checklist-empty').waitFor();
   await page.getByText('không chọn được giọng', { exact: false }).waitFor();
 
   // ── 8. Phones: panel fits, no horizontal scrolling ──
