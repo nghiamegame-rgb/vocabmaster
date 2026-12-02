@@ -97,6 +97,7 @@ try {
     const { context, page, errors } = await open(null);
     assert.equal(await page.locator('#dictation-words-view-listen').getAttribute('aria-selected'), 'true', 'opens in practice mode');
     assert.match(await page.locator('#dictation-practice-empty').innerText(), /Trong Luyện nghe, khi một từ mở, bấm biểu tượng lưu/);
+    assert.equal(await page.locator('#dictation-practice-reminder').count(), 0, 'reminder hidden on empty state');
     assert.equal(await cards(page).count(), 0);
     await page.waitForTimeout(700);
     assert.equal(await spokenCount(page), 0);
@@ -425,7 +426,7 @@ try {
     await page.evaluate(() => { window.__spoken.length = 0; });
     await page.waitForFunction(() => window.__spoken.length >= 1);
     const masterBtn = page.locator('#dictation-practice-master');
-    assert.equal(await masterBtn.getAttribute('title'), 'Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần');
+    assert.equal(await masterBtn.getAttribute('title'), 'Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần (Alt + T)');
     await page.locator('#dictation-practice-group', { hasText: 'xong 0/5 từ' }).waitFor();
     const beforeMasterRaw = await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_data'));
     const masteredWord = (await lastSpoken(page)).text;
@@ -452,21 +453,253 @@ try {
     console.log('  ✓ mask toggle, card stars, hardOnly unstar, and Đã thuộc');
   }
 
+  // ── Reminder banner, keep-typing focus, and customizable keyboard shortcuts ──
+  {
+    const data = seed([{ title: 'Bài 1', words: ['weather', 'coffee', 'ticket', 'museum', 'airport'] }]);
+    const { context, page, errors } = await open(data);
+    const consoleErrors = [];
+    page.on('console', msg => { if (msg.type() === 'error' && !/status of 503/.test(msg.text())) consoleErrors.push(msg.text()); });
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+
+    // (a) Reminder shows on mount, dismisses with "Đã nhớ" (not stored in LocalStorage), reappears after switching views or tabs.
+    const reminder = page.locator('#dictation-practice-reminder');
+    await reminder.waitFor();
+    assert.equal(await reminder.getAttribute('role'), 'note');
+    assert.match(await reminder.innerText(), /Nhớ làm: ① Nghe\s+② Gõ từ\s+③ Đọc to theo 1–2 lần/);
+    const keysBeforeDismiss = await page.evaluate(() => Object.keys(localStorage).sort());
+    await page.locator('#dictation-practice-reminder-dismiss').click();
+    assert.equal(await reminder.count(), 0, 'reminder hidden after clicking Đã nhớ');
+    assert.deepEqual(await page.evaluate(() => Object.keys(localStorage).sort()), keysBeforeDismiss, 'dismiss state not saved in LocalStorage');
+    await page.locator('#dictation-words-view-list').click();
+    await page.locator('#dictation-word-weather').waitFor();
+    await page.locator('#dictation-words-view-listen').click();
+    await reminder.waitFor();
+    await page.locator('#dictation-practice-reminder-dismiss').click();
+    assert.equal(await reminder.count(), 0);
+    await page.locator('#nav-tab-vocabulary').click();
+    await page.locator('#nav-tab-dictation').click();
+    await page.locator('#dictation-section-words').click();
+    await reminder.waitFor();
+
+    // (b) Keep focus in typing input when clicking Replay / mask / star; do NOT force focus when input is not focused.
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+    const input = page.locator('#dictation-practice-input');
+    await input.focus();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+    let since = await spokenCount(page);
+    await page.locator('#dictation-practice-replay').click();
+    await page.waitForFunction(n => window.__spoken.length > n, since);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input', 'Replay keeps cursor in input');
+    await page.locator('#dictation-practice-mask-toggle').click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input', 'Mask toggle keeps cursor in input');
+    await page.locator('#dictation-practice-mask-toggle').click();
+    await page.locator('#dictation-card-star-0').click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input', 'Card star keeps cursor in input');
+    await page.locator('#dictation-card-star-0').click();
+
+    // When input is NOT focused, clicking Replay must NOT focus the input.
+    await input.evaluate(el => el.blur());
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+    since = await spokenCount(page);
+    await page.locator('#dictation-practice-replay').click();
+    await page.waitForFunction(n => window.__spoken.length > n, since);
+    assert.notEqual(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input', 'Replay does not steal/force focus when input was blurred');
+
+    // VoiceSettings and filter buttons still receive focus normally.
+    await input.focus();
+    await page.locator('#dictation-practice-level-all').click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-level-all', 'filter button receives focus normally');
+    await input.focus();
+    await page.locator('#voice-settings-toggle').click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'voice-settings-toggle', 'VoiceSettings toggle receives focus normally');
+    await page.locator('#voice-settings-toggle').click();
+
+    // Button titles include the current shortcut labels.
+    assert.equal(await page.locator('#dictation-practice-replay').getAttribute('title'), 'Nghe lại (Ctrl + Enter)');
+    assert.match(await page.locator('#dictation-card-star-0').getAttribute('title'), /\(Alt \+ 1\)$/);
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ H\)$/);
+    assert.match(await page.locator('#dictation-practice-master').getAttribute('title'), /\(Alt \+ T\)$/);
+    assert.match(await page.locator('#dictation-practice-next').getAttribute('title'), /\(Ctrl \+ ↓\)$/);
+
+    // (c) All default shortcuts work while cursor stays in input, and normal typing is unobstructed.
+    await input.focus();
+    await input.pressSequentially('ab');
+    assert.equal(await input.inputValue(), 'ab', 'plain letter typing works normally');
+    await input.fill('');
+
+    // Replay: Ctrl+Enter
+    since = await spokenCount(page);
+    await page.keyboard.press('Control+Enter');
+    await page.waitForFunction(n => window.__spoken.length > n, since);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+
+    // Stars 1..4: Alt+1..4 toggle aria-pressed on the matching card star.
+    for (let i = 0; i < 4; i++) {
+      const star = page.locator(`#dictation-card-star-${i}`);
+      const before = await star.getAttribute('aria-pressed');
+      await page.keyboard.press(`Alt+Digit${i + 1}`);
+      assert.equal(await star.getAttribute('aria-pressed'), before === 'true' ? 'false' : 'true', `Alt+${i + 1} toggles star ${i}`);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+    }
+
+    // (d) Holding a key (repeat: true) does not toggle the star repeatedly.
+    {
+      const star0 = page.locator('#dictation-card-star-0');
+      const before = await star0.getAttribute('aria-pressed');
+      await page.evaluate(() => {
+        const target = document.getElementById('dictation-practice-input');
+        for (let k = 0; k < 3; k++) {
+          target.dispatchEvent(new KeyboardEvent('keydown', {
+            key: '1', code: 'Digit1', altKey: true, repeat: true, bubbles: true, cancelable: true,
+          }));
+        }
+      });
+      assert.equal(await star0.getAttribute('aria-pressed'), before, 'repeat keydown events are ignored');
+    }
+
+    // Mask toggle: Alt+H
+    const maskBtn = page.locator('#dictation-practice-mask-toggle');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+    await page.keyboard.press('Alt+KeyH');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'Alt+H turns mask on');
+    await page.keyboard.press('Alt+KeyH');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false', 'Alt+H turns mask off');
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+
+    // Master: Alt+T marks word mastered (xong 1/5 từ) and advances.
+    await page.locator('#dictation-practice-group', { hasText: 'xong 0/5 từ' }).waitFor();
+    since = await spokenCount(page);
+    await page.keyboard.press('Alt+KeyT');
+    await nextQuestion(page, since);
+    await page.locator('#dictation-practice-group', { hasText: 'xong 1/5 từ' }).waitFor();
+
+    // Skip / Next: Ctrl+ArrowDown advances to next word.
+    const wordBeforeSkip = (await lastSpoken(page)).text;
+    since = await spokenCount(page);
+    await page.keyboard.press('Control+ArrowDown');
+    const wordAfterSkip = await nextQuestion(page, since);
+    assert.notEqual(wordAfterSkip, wordBeforeSkip, 'Ctrl+ArrowDown advances to next word');
+
+    // Replay shortcut does NOT fire after the question is answered.
+    await choose(page, wordAfterSkip).click();
+    await page.locator('#dictation-practice-feedback').waitFor();
+    const spokenAfterAnswer = await spokenCount(page);
+    await page.keyboard.press('Control+Enter');
+    await page.waitForTimeout(150);
+    assert.equal(await spokenCount(page), spokenAfterAnswer, 'Replay shortcut disabled after answering');
+    // Wait for next round to start cleanly.
+    await nextQuestion(page, spokenAfterAnswer);
+
+    // (e) Customize shortcuts via <details> panel: reject plain/duplicate/forbidden, Esc cancels, new key works & persists, Reset restores.
+    const details = page.locator('#dictation-word-shortcuts');
+    assert.equal(await details.getAttribute('open'), null, 'shortcuts panel collapsed by default');
+    await page.locator('#dictation-word-shortcuts-summary').click();
+    assert.notEqual(await details.getAttribute('open'), null, 'shortcuts panel opens on click');
+
+    // Start editing toggleMask, verify prompt, test Esc cancels cleanly.
+    await page.locator('#dictation-shortcut-edit-toggleMask').click();
+    await page.locator('#dictation-shortcut-prompt-toggleMask').waitFor();
+    assert.match(await page.locator('#dictation-shortcut-prompt-toggleMask').innerText(), /Nhấn tổ hợp phím mới… \(Esc để hủy\)/);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 0);
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + H');
+
+    // Reject plain key, Shift-only, duplicate, and browser-forbidden combos.
+    await page.locator('#dictation-shortcut-edit-toggleMask').click();
+    await page.keyboard.press('KeyK');
+    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Cần có Ctrl hoặc Alt');
+    await page.keyboard.press('Shift+KeyK');
+    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Cần có Ctrl hoặc Alt');
+    await page.keyboard.press('Alt+Digit1');
+    assert.match(await page.locator('#dictation-shortcut-error').innerText(), /Sao ô 1/);
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Phím này trình duyệt đã dùng');
+    await page.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', code: 'F5', bubbles: true, cancelable: true }));
+    });
+    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Phím này trình duyệt đã dùng');
+
+    // Assign valid new combo Alt+K to toggleMask.
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await page.locator('#dictation-shortcut-error').count(), 0);
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + K');
+    assert.match(await maskBtn.getAttribute('title'), /\(Alt \+ K\)$/);
+
+    // Old combo Alt+H does nothing; new combo Alt+K toggles mask.
+    await input.focus();
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+    await page.keyboard.press('Alt+KeyH');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false', 'old shortcut no longer triggers');
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'new shortcut triggers');
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+
+    // Reload preserves the customized shortcut.
+    await page.reload();
+    await page.locator('#nav-tab-dictation').click();
+    await page.locator('#dictation-section-words').click();
+    await page.waitForFunction(() => window.__spoken.length >= 1);
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ K\)$/);
+    await page.locator('#dictation-practice-input').focus();
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'true', 'custom shortcut survives reload');
+    await page.keyboard.press('Alt+KeyK');
+
+    // (f) Shortcuts do NOT run when focused inside another input/select field.
+    await page.locator('#voice-settings-toggle').click();
+    await page.locator('#voice-settings-panel').waitFor();
+    const rateInput = page.locator('#voice-settings-panel input[type="range"]').first();
+    await rateInput.focus();
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'false', 'shortcut ignored inside another field');
+    await page.locator('#voice-settings-toggle').click();
+
+    // Reset to defaults restores Alt+H and clears custom binding.
+    await page.locator('#dictation-word-shortcuts-summary').click();
+    await page.locator('#dictation-shortcuts-reset').click();
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + H');
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ H\)$/);
+    await page.locator('#dictation-practice-input').focus();
+    await page.keyboard.press('Alt+KeyK');
+    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'false');
+    await page.keyboard.press('Alt+KeyH');
+    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'true');
+    await page.keyboard.press('Alt+KeyH');
+
+    assert.deepEqual(errors, []);
+    assert.deepEqual(consoleErrors, []);
+    await context.close();
+    console.log('  ✓ reminder, keep-typing focus, and customizable shortcuts');
+  }
+
   // ── Phones ──
   for (const width of [375, 320]) {
     const data = seed([{ title: 'Bài rất dài để thử trên màn hình nhỏ của điện thoại', words: ['internationalisation', 'responsibilities', 'a', 'environmentally-friendly'] }]);
     const { context, page, errors } = await open(data, { viewport: { width, height: 780 }, mobile: true });
+    const consoleErrors = [];
+    page.on('console', msg => { if (msg.type() === 'error' && !/status of 503/.test(msg.text())) consoleErrors.push(msg.text()); });
     await cards(page).first().waitFor();
     await page.locator('#voice-settings-toggle').click();
     await page.locator('#voice-settings-panel').waitFor();
     await page.locator('#voice-settings-toggle').click();
+    await page.locator('#dictation-word-shortcuts-summary').click();
     const m = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
       cards: [...document.querySelectorAll('[id^="dictation-card-"]:not([id^="dictation-card-star-"])')].map(c => {
         const box = c.getBoundingClientRect(); const text = c.querySelector('span.relative').getBoundingClientRect();
         return { fits: text.left >= box.left && text.right <= box.right, height: box.height, width: box.width };
       }),
-      targets: ['#dictation-practice-master', '#dictation-practice-mask-toggle', '#dictation-card-star-0'].map(sel => {
+      targets: [
+        '#dictation-practice-reminder-dismiss',
+        '#dictation-practice-master',
+        '#dictation-practice-mask-toggle',
+        '#dictation-card-star-0',
+        '#dictation-shortcut-edit-replay',
+        '#dictation-shortcuts-reset',
+      ].map(sel => {
         const r = document.querySelector(sel).getBoundingClientRect();
         return { sel, h: r.height, w: r.width };
       }),
@@ -479,6 +712,7 @@ try {
     assert.notEqual(m.focused, 'dictation-practice-input', 'phone default: keyboard stays closed');
     if (shots) { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(300); await page.screenshot({ path: join(shots, `practice-${width}.png`), fullPage: true }); }
     assert.deepEqual(errors, []);
+    assert.deepEqual(consoleErrors, []);
     await context.close();
     console.log(`  ✓ ${width}px`);
   }

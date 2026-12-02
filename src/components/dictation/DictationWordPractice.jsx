@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, Check, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, Check, CheckCircle2, ChevronDown, Eye, EyeOff, Keyboard, Mic, RotateCcw, Star, Volume2, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
@@ -11,12 +11,31 @@ import {
   buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, maskWord,
   practiceFilterOptions, readDictationWordsMasked, wordLevel, writeDictationWordsMasked,
 } from '../../utils/dictationPractice';
+import {
+  DEFAULT_WORD_KEYS, WORD_SHORTCUT_ACTIONS, formatComboLabel, isModifierOnlyEvent,
+  matchWordShortcut, normalizeEventToCombo, readDictationWordKeys, validateWordShortcut,
+  writeDictationWordKeys,
+} from '../../utils/dictationWordKeys';
+
+const INPUT_ID = 'dictation-practice-input';
+const KEEP_TYPING_BUTTON_IDS = new Set([
+  'dictation-practice-replay',
+  'dictation-practice-next',
+  'dictation-practice-master',
+  'dictation-practice-mask-toggle',
+]);
+
+function isKeepTypingButton(target) {
+  const button = target instanceof Element ? target.closest('button') : null;
+  if (!button?.id) return false;
+  return KEEP_TYPING_BUTTON_IDS.has(button.id) || button.id.startsWith('dictation-card-');
+}
 
 /** Long words get smaller text so they rarely have to break on narrow phones. */
 const choiceSize = text => (text.length > 14 ? 'text-sm sm:text-xl' : text.length > 9 ? 'text-base sm:text-2xl' : 'text-xl sm:text-3xl');
 
 /** Answer choice without a picture: just the word, large and easy to tap, with a sibling star toggle. */
-function WordChoice({ word, liveWord, state, onClick, onToggleHard, masked, index }) {
+function WordChoice({ word, liveWord, state, onClick, onToggleHard, masked, index, starShortcut = '' }) {
   const label = masked ? maskWord(word.word) : word.word;
   const starWord = liveWord ?? word;
   const starTarget = masked ? { ...starWord, word: label } : starWord;
@@ -41,6 +60,7 @@ function WordChoice({ word, liveWord, state, onClick, onToggleHard, masked, inde
         id={`dictation-card-star-${index}`}
         word={starTarget}
         onToggle={() => onToggleHard(word.id)}
+        shortcutLabel={starShortcut}
         className="absolute top-0.5 left-0.5 z-10"
       />
     </div>
@@ -70,13 +90,14 @@ export function LevelBadge({ word, id }) {
 }
 
 /** Star toggle for one saved word (≥44 px tap target). */
-export function HardStarButton({ word, onToggle, id, className = '' }) {
+export function HardStarButton({ word, onToggle, id, shortcutLabel = '', className = '' }) {
   const on = word.hardMarked === true;
+  const baseTitle = on ? 'Bỏ đánh dấu từ khó' : 'Đánh dấu từ khó';
   return (
     <button
       id={id} type="button" onClick={onToggle} aria-pressed={on}
       aria-label={on ? `Bỏ đánh dấu từ khó: ${word.word}` : `Đánh dấu từ khó: ${word.word}`}
-      title={on ? 'Bỏ đánh dấu từ khó' : 'Đánh dấu từ khó'}
+      title={shortcutLabel ? `${baseTitle} (${shortcutLabel})` : baseTitle}
       className={`vm-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl text-[var(--sb-ochre-text)] hover:bg-[var(--sb-ochre-soft)] shrink-0 ${className}`}
     >
       <Star size={18} className={on ? 'fill-[var(--sb-ochre)]' : ''} aria-hidden="true" />
@@ -139,8 +160,13 @@ export default function DictationWordPractice({ store }) {
   const [hardOnly, setHardOnly] = useState(false);
   const [picker] = useState(() => createWordPicker());
   const [wordsMasked, setWordsMasked] = useState(() => readDictationWordsMasked(safeLocalStorage()));
+  const [showReminder, setShowReminder] = useState(true);
+  const [shortcuts, setShortcuts] = useState(() => readDictationWordKeys(safeLocalStorage()));
+  const [capturingId, setCapturingId] = useState(null);
+  const [shortcutError, setShortcutError] = useState('');
   const [autoFocusInput, toggleAutoFocus] = useAutoFocusPref();
   const inputRef = useRef(null);
+  const shortcutStateRef = useRef(null);
 
   function toggleWordsMasked() {
     setWordsMasked(prev => {
@@ -185,6 +211,78 @@ export default function DictationWordPractice({ store }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveIds]);
 
+  function resetShortcuts() {
+    const defaults = { ...DEFAULT_WORD_KEYS };
+    setShortcuts(defaults);
+    writeDictationWordKeys(safeLocalStorage(), defaults);
+    setCapturingId(null);
+    setShortcutError('');
+  }
+
+  useEffect(() => {
+    shortcutStateRef.current = {
+      hasWords: words.length > 0,
+      shortcuts,
+      capturingId,
+      actions: {
+        replay: () => { if (round && !answered) game.handleReplay(); },
+        star0: () => { const card = round?.cards?.[0]; if (card) store.toggleWordHard(card.id); },
+        star1: () => { const card = round?.cards?.[1]; if (card) store.toggleWordHard(card.id); },
+        star2: () => { const card = round?.cards?.[2]; if (card) store.toggleWordHard(card.id); },
+        star3: () => { const card = round?.cards?.[3]; if (card) store.toggleWordHard(card.id); },
+        toggleMask: () => { if (round) toggleWordsMasked(); },
+        master: () => { if (round) { picker.master(round.correct.id); game.handleNext(); } },
+        next: () => { if (round) game.handleNext(); },
+      },
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = event => {
+      const state = shortcutStateRef.current;
+      if (!state?.hasWords) return;
+
+      if (state.capturingId) {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setCapturingId(null);
+          setShortcutError('');
+          return;
+        }
+        if (isModifierOnlyEvent(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const combo = normalizeEventToCombo(event);
+        const check = validateWordShortcut(combo, state.capturingId, state.shortcuts);
+        if (!check.ok) {
+          setShortcutError(check.error);
+          return;
+        }
+        const next = { ...state.shortcuts, [state.capturingId]: check.combo };
+        setShortcuts(next);
+        writeDictationWordKeys(safeLocalStorage(), next);
+        setCapturingId(null);
+        setShortcutError('');
+        return;
+      }
+
+      if (event.isComposing || event.repeat || event.metaKey) return;
+      const target = event.target;
+      const tag = target?.tagName;
+      const otherField = (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) && target.id !== INPUT_ID;
+      if (otherField) return;
+
+      const actionId = matchWordShortcut(event, state.shortcuts);
+      if (!actionId) return;
+      event.preventDefault();
+      state.actions[actionId]?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   if (words.length === 0) {
     return (
       <p id="dictation-practice-empty" className="vm-panel rounded-2xl p-5 text-sm text-[var(--sb-ink-soft)]">
@@ -193,8 +291,37 @@ export default function DictationWordPractice({ store }) {
     );
   }
 
+  function keepTypingOnMouseDown(event) {
+    if (document.activeElement?.id !== INPUT_ID) return;
+    if (isKeepTypingButton(event.target)) event.preventDefault();
+  }
+
   return (
-    <div>
+    <div onMouseDownCapture={keepTypingOnMouseDown}>
+      {showReminder && (
+        <div
+          id="dictation-practice-reminder"
+          role="note"
+          className="mb-4 flex items-center justify-between gap-3 flex-wrap bg-[var(--sb-ochre-soft)] border-2 border-[var(--sb-ink)] rounded-2xl px-4 py-3 shadow-[var(--sb-shadow-sm)]"
+        >
+          <p className="flex items-center gap-2 text-sm font-bold text-[var(--sb-ink)] min-w-0">
+            <span className="inline-flex items-center gap-1 text-[var(--sb-ochre-text)] shrink-0" aria-hidden="true">
+              <Volume2 size={17} />
+              <Mic size={16} />
+            </span>
+            <span className="min-w-0">Nhớ làm: ① Nghe{'\u00A0 '}② Gõ từ{'\u00A0 '}③ Đọc to theo 1–2 lần</span>
+          </p>
+          <button
+            id="dictation-practice-reminder-dismiss"
+            type="button"
+            onClick={() => setShowReminder(false)}
+            className="vm-btn px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl text-xs font-bold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] shrink-0"
+          >
+            Đã nhớ
+          </button>
+        </div>
+      )}
+
       {/* ── Stats bar + auto-open keyboard + voice ── */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <StatsBar score={game.score} total={game.totalPlayed} />
@@ -242,6 +369,7 @@ export default function DictationWordPractice({ store }) {
             answered={answered}
             replayId="dictation-practice-replay"
             onReplay={game.handleReplay}
+            replayTitle={`Nghe lại (${formatComboLabel(shortcuts.replay)})`}
             voiceStatus={game.voiceStatus}
             inputId="dictation-practice-input"
             inputRef={inputRef}
@@ -270,18 +398,24 @@ export default function DictationWordPractice({ store }) {
                 key={word.id} word={word} liveWord={words.find(w => w.id === word.id) ?? word}
                 state={game.cardState(word)} onClick={game.handleCardClick}
                 onToggleHard={store.toggleWordHard} masked={wordsMasked && !answered} index={idx}
+                starShortcut={formatComboLabel(shortcuts[`star${idx}`])}
               />
             ))}
           </AnswerGrid>
 
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
-              <SkipButton id="dictation-practice-next" answered={answered} onClick={game.handleNext} />
+              <SkipButton
+                id="dictation-practice-next"
+                answered={answered}
+                onClick={game.handleNext}
+                title={`${answered ? 'Từ kế tiếp' : 'Bỏ qua'} (${formatComboLabel(shortcuts.next)})`}
+              />
               <button
                 id="dictation-practice-master"
                 type="button"
                 onClick={() => { picker.master(round.correct.id); game.handleNext(); }}
-                title="Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần"
+                title={`Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần (${formatComboLabel(shortcuts.master)})`}
                 className="vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold bg-[var(--sb-forest-soft)] hover:bg-[var(--sb-paper-deep)] border-2 border-[var(--sb-forest)] text-[var(--sb-forest-text)]"
               >
                 <Check size={16} aria-hidden="true" />
@@ -292,7 +426,7 @@ export default function DictationWordPractice({ store }) {
                 type="button"
                 onClick={toggleWordsMasked}
                 aria-pressed={wordsMasked}
-                title={wordsMasked ? 'Hiện đủ chữ trên các khung đáp án' : 'Ẩn chữ giữa trên các khung đáp án'}
+                title={`${wordsMasked ? 'Hiện đủ chữ trên các khung đáp án' : 'Ẩn chữ giữa trên các khung đáp án'} (${formatComboLabel(shortcuts.toggleMask)})`}
                 className={`vm-btn inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] rounded-xl text-sm font-semibold border ${
                   wordsMasked
                     ? 'bg-[var(--sb-terracotta-soft)] border-[var(--sb-ink)] text-[var(--sb-terracotta-text)] hover:bg-[var(--sb-ochre-soft)]'
@@ -314,6 +448,95 @@ export default function DictationWordPractice({ store }) {
           </div>
         </>
       )}
+
+      {/* ── Customizable keyboard shortcuts (collapsed by default) ── */}
+      <details
+        id="dictation-word-shortcuts"
+        onToggle={e => {
+          if (!e.currentTarget.open && capturingId) {
+            setCapturingId(null);
+            setShortcutError('');
+          }
+        }}
+        className="group vm-panel rounded-2xl mt-6 p-4 min-w-0"
+      >
+        <summary
+          id="dictation-word-shortcuts-summary"
+          className="cursor-pointer select-none flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--sb-terracotta-text)] list-none [&::-webkit-details-marker]:hidden"
+        >
+          <Keyboard size={15} aria-hidden="true" className="shrink-0" />
+          <span>Phím tắt</span>
+          <ChevronDown size={15} aria-hidden="true" className="ml-auto shrink-0 transition-transform duration-150 group-open:rotate-180" />
+        </summary>
+        <ul className="mt-3 divide-y divide-[var(--sb-ink-faint)]">
+          {WORD_SHORTCUT_ACTIONS.map(action => {
+            const isCapturing = capturingId === action.id;
+            return (
+              <li
+                key={action.id}
+                id={`dictation-shortcut-row-${action.id}`}
+                className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-2 flex-wrap min-w-0"
+              >
+                <span className="text-sm font-semibold text-[var(--sb-ink)] min-w-0">{action.label}</span>
+                <div className="flex items-center gap-2 ml-auto shrink-0 max-w-full flex-wrap justify-end">
+                  {isCapturing ? (
+                    <span
+                      id={`dictation-shortcut-prompt-${action.id}`}
+                      className="text-xs font-semibold text-[var(--sb-terracotta-text)]"
+                    >
+                      Nhấn tổ hợp phím mới… (Esc để hủy)
+                    </span>
+                  ) : (
+                    <kbd
+                      id={`dictation-shortcut-kbd-${action.id}`}
+                      className="px-2 py-1 rounded-lg bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink)] text-xs font-bold whitespace-nowrap"
+                    >
+                      {formatComboLabel(shortcuts[action.id])}
+                    </kbd>
+                  )}
+                  <button
+                    id={`dictation-shortcut-edit-${action.id}`}
+                    type="button"
+                    onClick={() => {
+                      if (isCapturing) {
+                        setCapturingId(null);
+                        setShortcutError('');
+                      } else {
+                        setCapturingId(action.id);
+                        setShortcutError('');
+                      }
+                    }}
+                    className="vm-btn px-3 py-1.5 min-h-[44px] sm:min-h-[34px] rounded-xl text-xs font-semibold bg-[var(--sb-paper-card)] hover:bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink)] shrink-0"
+                  >
+                    {isCapturing ? 'Hủy' : 'Đổi'}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {shortcutError && (
+          <p
+            id="dictation-shortcut-error"
+            role="alert"
+            className="mt-3 px-3 py-2 rounded-xl bg-[var(--sb-berry-soft)] border border-[var(--sb-berry)] text-xs font-semibold text-[var(--sb-berry-text)]"
+          >
+            {shortcutError}
+          </p>
+        )}
+        <div className="mt-3 pt-3 border-t border-[var(--sb-ink-faint)] flex items-center justify-between gap-2 flex-wrap">
+          <p className="text-xs text-[var(--sb-ink-soft)]">Chỉ lưu trên máy này. Phím tắt không chạy khi đang gõ ở ô khác.</p>
+          <button
+            id="dictation-shortcuts-reset"
+            type="button"
+            onClick={resetShortcuts}
+            className="vm-btn inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-[34px] rounded-xl text-xs font-semibold bg-[var(--sb-paper-card)] hover:bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink)] shrink-0"
+          >
+            <RotateCcw size={13} aria-hidden="true" />
+            <span>Khôi phục mặc định</span>
+          </button>
+        </div>
+      </details>
     </div>
   );
 }
