@@ -12,6 +12,20 @@ import {
   practiceFilterOptions, readDictationWordsMasked, wordLevel, writeDictationWordsMasked,
 } from '../../utils/dictationPractice';
 
+const INPUT_ID = 'dictation-practice-input';
+const KEEP_TYPING_BUTTON_IDS = new Set([
+  'dictation-practice-replay',
+  'dictation-practice-next',
+  'dictation-practice-master',
+  'dictation-practice-mask-toggle',
+]);
+
+function isKeepTypingButton(target) {
+  const button = target instanceof Element ? target.closest('button') : null;
+  if (!button?.id) return false;
+  return KEEP_TYPING_BUTTON_IDS.has(button.id) || button.id.startsWith('dictation-card-');
+}
+
 /** Long words get smaller text so they rarely have to break on narrow phones. */
 const choiceSize = text => (text.length > 14 ? 'text-sm sm:text-xl' : text.length > 9 ? 'text-base sm:text-2xl' : 'text-xl sm:text-3xl');
 
@@ -194,8 +208,13 @@ export default function DictationWordPractice({ store }) {
     );
   }
 
+  function keepTypingOnMouseDown(event) {
+    if (document.activeElement?.id !== INPUT_ID) return;
+    if (isKeepTypingButton(event.target)) event.preventDefault();
+  }
+
   return (
-    <div>
+    <div onMouseDownCapture={keepTypingOnMouseDown}>
       {showReminder && (
         <div
           id="dictation-practice-reminder"
