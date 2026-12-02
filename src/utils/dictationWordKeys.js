@@ -1,17 +1,18 @@
 // Per-device customizable keyboard shortcuts for Dictation → "Từ đã lưu" → "Luyện nghe".
-// Stored only in this browser's LocalStorage. Never synced to the cloud and never in backups.
+// Stored only in this browser's LocalStorage (v2 key). Never synced to the cloud and never in backups.
 
-export const DICTATION_WORD_KEYS_KEY = 'vocabmaster_dictation_word_keys';
+export const LEGACY_DICTATION_WORD_KEYS_KEY = 'vocabmaster_dictation_word_keys';
+export const DICTATION_WORD_KEYS_KEY = 'vocabmaster_dictation_word_keys_v2';
 
 export const WORD_SHORTCUT_ACTIONS = [
-  { id: 'replay', label: 'Nghe lại', defaultCombo: 'Ctrl+Enter' },
-  { id: 'star0', label: 'Sao ô 1', defaultCombo: 'Alt+1' },
-  { id: 'star1', label: 'Sao ô 2', defaultCombo: 'Alt+2' },
-  { id: 'star2', label: 'Sao ô 3', defaultCombo: 'Alt+3' },
-  { id: 'star3', label: 'Sao ô 4', defaultCombo: 'Alt+4' },
-  { id: 'toggleMask', label: 'Ẩn/Hiện chữ', defaultCombo: 'Alt+H' },
-  { id: 'master', label: 'Đã thuộc', defaultCombo: 'Alt+T' },
-  { id: 'next', label: 'Bỏ qua / Từ kế tiếp', defaultCombo: 'Ctrl+ArrowDown' },
+  { id: 'replay', label: 'Nghe lại', defaultCombo: 'Enter' },
+  { id: 'star0', label: 'Sao ô 1', defaultCombo: '1' },
+  { id: 'star1', label: 'Sao ô 2', defaultCombo: '2' },
+  { id: 'star2', label: 'Sao ô 3', defaultCombo: '3' },
+  { id: 'star3', label: 'Sao ô 4', defaultCombo: '4' },
+  { id: 'toggleMask', label: 'Ẩn/Hiện chữ', defaultCombo: 'ArrowUp' },
+  { id: 'master', label: 'Đã thuộc', defaultCombo: 'ArrowRight' },
+  { id: 'next', label: 'Bỏ qua / Từ kế tiếp', defaultCombo: 'ArrowDown' },
 ];
 
 export const DEFAULT_WORD_KEYS = Object.freeze(
@@ -27,7 +28,7 @@ const MODIFIER_CODES = new Set([
 ]);
 
 const SPECIAL_KEYS = new Set([
-  'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End', 'PageUp', 'PageDown', 'Tab', 'Backspace', 'Delete', 'Space',
 ]);
 
@@ -46,6 +47,13 @@ const CODE_TO_PUNCTUATION = {
 };
 
 const ALLOWED_PUNCTUATION = new Set(Object.values(CODE_TO_PUNCTUATION));
+
+/** Plain (no-modifier) keys allowed as shortcuts: never letters or characters that appear in English words. */
+export const ALLOWED_PLAIN_KEYS = new Set([
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  '/', '\\', ';', '[', ']', '=', '`',
+]);
 
 const KEY_DISPLAY = {
   ArrowUp: '↑',
@@ -68,6 +76,8 @@ const DISPLAY_TO_KEY = {
   ARROWLEFT: 'ArrowLeft',
   ARROWRIGHT: 'ArrowRight',
   ENTER: 'Enter',
+  ESCAPE: 'Escape',
+  ESC: 'Escape',
   HOME: 'Home',
   END: 'End',
   PAGEUP: 'PageUp',
@@ -91,7 +101,8 @@ const FORBIDDEN_BROWSER_COMBOS = new Set([
   'Ctrl+L', 'Ctrl+D',
   'Ctrl+P', 'Ctrl+S', 'Ctrl+O', 'Ctrl+F', 'Ctrl+H', 'Ctrl+J', 'Ctrl+U',
   'Ctrl+A', 'Ctrl+C', 'Ctrl+V', 'Ctrl+X', 'Ctrl+Z', 'Ctrl+Y',
-  'Alt+D', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+Home', 'Alt+Tab',
+  'Ctrl+Escape',
+  'Alt+D', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+Home', 'Alt+Tab', 'Alt+Escape',
 ]);
 
 /** True when the keydown event is only a modifier key being pressed down. */
@@ -105,7 +116,7 @@ function extractMainKeyFromEvent(event) {
   const code = typeof event.code === 'string' ? event.code : '';
   const key = typeof event.key === 'string' ? event.key : '';
 
-  if (key === 'Enter' || key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+  if (key === 'Enter' || key === 'Escape' || key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
     return key;
   }
 
@@ -125,7 +136,7 @@ function extractMainKeyFromEvent(event) {
 
   if (SPECIAL_KEYS.has(key)) return key;
 
-  // Fallback for synthetic events without `code`: single ASCII letter or digit.
+  // Fallback for synthetic events without `code`: single ASCII letter, digit, or punctuation.
   if (!code && /^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase();
   if (!code && ALLOWED_PUNCTUATION.has(key)) return key;
 
@@ -133,12 +144,12 @@ function extractMainKeyFromEvent(event) {
 }
 
 /**
- * Convert a KeyboardEvent into a canonical combo string like "Ctrl+Enter", "Alt+1", "Alt+H",
- * or "A" / "Shift+A" (so callers can distinguish plain keys from unsupported keys).
- * Returns null when composing, using Meta, modifier-only, or unrecognized key.
+ * Convert a KeyboardEvent into a canonical combo string like "Enter", "1", "ArrowUp", "Alt+W",
+ * "Ctrl+Enter", or "H" / "Shift+1" (so validation can explain why disallowed keys are rejected).
+ * Returns null when composing (IME / Process), using Meta, modifier-only, or unrecognized key.
  */
 export function normalizeEventToCombo(event) {
-  if (!event || event.isComposing || event.metaKey || isModifierOnlyEvent(event)) return null;
+  if (!event || event.isComposing || event.key === 'Process' || event.metaKey || isModifierOnlyEvent(event)) return null;
   const mainKey = extractMainKeyFromEvent(event);
   if (!mainKey) return null;
   const parts = [];
@@ -149,7 +160,7 @@ export function normalizeEventToCombo(event) {
   return parts.join('+');
 }
 
-/** Parse and canonicalize a stored combo string (e.g. "alt + 1" → "Alt+1"). Returns null on garbage. */
+/** Parse and canonicalize a stored combo string (e.g. "alt + w" → "Alt+W", "↑" → "ArrowUp"). */
 export function normalizeComboString(raw) {
   if (typeof raw !== 'string') return null;
   const tokens = raw.split('+').map(t => t.trim()).filter(Boolean);
@@ -209,7 +220,43 @@ export function isForbiddenBrowserCombo(combo) {
   return FORBIDDEN_BROWSER_COMBOS.has(canonical);
 }
 
-/** Format a canonical combo for display in <kbd> and button titles, e.g. "Alt+1" → "Alt + 1". */
+/** Check whether a canonical combo is structurally allowed (disregarding duplicate conflicts). */
+function checkComboEligibility(combo) {
+  if (isForbiddenBrowserCombo(combo)) {
+    return { ok: false, reason: 'forbidden', error: 'Phím này trình duyệt đã dùng' };
+  }
+  const { ctrl, alt, shift, mainKey } = splitCombo(combo);
+  if (ctrl || alt) {
+    if (mainKey === 'Escape') {
+      return { ok: false, reason: 'forbidden', error: 'Phím này trình duyệt đã dùng' };
+    }
+    return { ok: true, combo };
+  }
+  if (/^[A-Z]$/.test(mainKey)) {
+    return {
+      ok: false,
+      reason: 'plain_letter',
+      error: 'Phím chữ sẽ bị gõ vào ô — hãy chọn số, mũi tên, Enter hoặc / ;',
+    };
+  }
+  if (shift) {
+    return {
+      ok: false,
+      reason: 'plain_disallowed',
+      error: 'Phím đơn không đi kèm Shift — hãy chọn số, mũi tên, Enter, / ; hoặc thêm Ctrl/Alt',
+    };
+  }
+  if (!ALLOWED_PLAIN_KEYS.has(mainKey)) {
+    return {
+      ok: false,
+      reason: 'plain_disallowed',
+      error: 'Phím này không dùng làm phím đơn — hãy chọn số, mũi tên, Enter hoặc / ;',
+    };
+  }
+  return { ok: true, combo };
+}
+
+/** Format a canonical combo for display in <kbd> and button titles, e.g. "ArrowUp" → "↑", "Alt+W" → "Alt + W". */
 export function formatComboLabel(combo) {
   const canonical = normalizeComboString(combo);
   if (!canonical) return '';
@@ -228,13 +275,9 @@ export function validateWordShortcut(rawCombo, actionId, bindings = DEFAULT_WORD
   if (!combo) {
     return { ok: false, reason: 'invalid', error: 'Phím này không hỗ trợ' };
   }
-  const { ctrl, alt } = splitCombo(combo);
-  if (isForbiddenBrowserCombo(combo)) {
-    return { ok: false, reason: 'forbidden', error: 'Phím này trình duyệt đã dùng' };
-  }
-  if (!ctrl && !alt) {
-    return { ok: false, reason: 'modifier', error: 'Cần có Ctrl hoặc Alt' };
-  }
+  const eligibility = checkComboEligibility(combo);
+  if (!eligibility.ok) return eligibility;
+
   for (const action of WORD_SHORTCUT_ACTIONS) {
     if (action.id === actionId) continue;
     if (bindings?.[action.id] === combo) {
@@ -251,8 +294,7 @@ export function validateWordShortcut(rawCombo, actionId, bindings = DEFAULT_WORD
 
 /** Find which action id matches a KeyboardEvent under the given `bindings`, or null. */
 export function matchWordShortcut(event, bindings = DEFAULT_WORD_KEYS) {
-  if (!event || event.isComposing || event.repeat || event.metaKey) return null;
-  if (!event.ctrlKey && !event.altKey) return null;
+  if (!event || event.isComposing || event.key === 'Process' || event.repeat || event.metaKey) return null;
   const combo = normalizeEventToCombo(event);
   if (!combo) return null;
   for (const action of WORD_SHORTCUT_ACTIONS) {
@@ -261,7 +303,7 @@ export function matchWordShortcut(event, bindings = DEFAULT_WORD_KEYS) {
   return null;
 }
 
-/** Sanitize a parsed JSON map, falling back to defaults for missing/garbage/forbidden/duplicate entries. */
+/** Sanitize a parsed JSON map, falling back to defaults for missing/garbage/disallowed/duplicate entries. */
 export function sanitizeWordKeys(parsed) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ...DEFAULT_WORD_KEYS };
@@ -274,8 +316,7 @@ export function sanitizeWordKeys(parsed) {
     const raw = parsed[action.id];
     const combo = normalizeComboString(raw);
     if (!combo) continue;
-    const { ctrl, alt } = splitCombo(combo);
-    if ((!ctrl && !alt) || isForbiddenBrowserCombo(combo)) continue;
+    if (!checkComboEligibility(combo).ok) continue;
     if (used.has(combo)) continue;
     accepted[action.id] = combo;
     used.set(combo, action.id);
@@ -304,7 +345,7 @@ export function sanitizeWordKeys(parsed) {
   return result;
 }
 
-/** Read shortcut bindings from storage; missing/corrupt/unreadable falls back safely to defaults. */
+/** Read shortcut bindings from storage (v2 key only; legacy key is ignored). */
 export function readDictationWordKeys(storage) {
   try {
     const raw = storage?.getItem(DICTATION_WORD_KEYS_KEY);
@@ -315,12 +356,13 @@ export function readDictationWordKeys(storage) {
   }
 }
 
-/** Save sanitized shortcut bindings to storage. Returns false without throwing if storage fails. */
+/** Save sanitized shortcut bindings to storage (v2 key) and best-effort remove legacy key. */
 export function writeDictationWordKeys(storage, bindings) {
   try {
     if (!storage) return false;
     const clean = sanitizeWordKeys(bindings);
     storage.setItem(DICTATION_WORD_KEYS_KEY, JSON.stringify(clean));
+    try { storage.removeItem?.(LEGACY_DICTATION_WORD_KEYS_KEY); } catch { /* ignore */ }
     return true;
   } catch {
     return false;

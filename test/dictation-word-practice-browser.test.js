@@ -426,7 +426,7 @@ try {
     await page.evaluate(() => { window.__spoken.length = 0; });
     await page.waitForFunction(() => window.__spoken.length >= 1);
     const masterBtn = page.locator('#dictation-practice-master');
-    assert.equal(await masterBtn.getAttribute('title'), 'Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần (Alt + T)');
+    assert.equal(await masterBtn.getAttribute('title'), 'Đã thuộc từ này: trong nhóm hiện tại chỉ xuất hiện 1 lần (→)');
     await page.locator('#dictation-practice-group', { hasText: 'xong 0/5 từ' }).waitFor();
     const beforeMasterRaw = await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_data'));
     const masteredWord = (await lastSpoken(page)).text;
@@ -514,32 +514,43 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'voice-settings-toggle', 'VoiceSettings toggle receives focus normally');
     await page.locator('#voice-settings-toggle').click();
 
-    // Button titles include the current shortcut labels.
-    assert.equal(await page.locator('#dictation-practice-replay').getAttribute('title'), 'Nghe lại (Ctrl + Enter)');
-    assert.match(await page.locator('#dictation-card-star-0').getAttribute('title'), /\(Alt \+ 1\)$/);
-    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ H\)$/);
-    assert.match(await page.locator('#dictation-practice-master').getAttribute('title'), /\(Alt \+ T\)$/);
-    assert.match(await page.locator('#dictation-practice-next').getAttribute('title'), /\(Ctrl \+ ↓\)$/);
+    // Button titles include the new plain-key shortcut labels.
+    assert.equal(await page.locator('#dictation-practice-replay').getAttribute('title'), 'Nghe lại (Enter)');
+    assert.match(await page.locator('#dictation-card-star-0').getAttribute('title'), /\(1\)$/);
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(↑\)$/);
+    assert.match(await page.locator('#dictation-practice-master').getAttribute('title'), /\(→\)$/);
+    assert.match(await page.locator('#dictation-practice-next').getAttribute('title'), /\(↓\)$/);
 
-    // (c) All default shortcuts work while cursor stays in input, and normal typing is unobstructed.
+    // (c) All default plain-key shortcuts work while cursor stays in input, and normal typing is unobstructed.
     await input.focus();
     await input.pressSequentially('ab');
     assert.equal(await input.inputValue(), 'ab', 'plain letter typing works normally');
     await input.fill('');
 
-    // Replay: Ctrl+Enter
+    // Replay: Enter (keeps cursor in input, does not submit or alter input).
     since = await spokenCount(page);
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press('Enter');
     await page.waitForFunction(n => window.__spoken.length > n, since);
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+    assert.equal(await input.inputValue(), '');
 
-    // Stars 1..4: Alt+1..4 toggle aria-pressed on the matching card star.
+    // Stars 1..4: plain digits 1..4 toggle aria-pressed on matching card star AND do NOT type digits into input.
     for (let i = 0; i < 4; i++) {
       const star = page.locator(`#dictation-card-star-${i}`);
       const before = await star.getAttribute('aria-pressed');
-      await page.keyboard.press(`Alt+Digit${i + 1}`);
-      assert.equal(await star.getAttribute('aria-pressed'), before === 'true' ? 'false' : 'true', `Alt+${i + 1} toggles star ${i}`);
+      await page.keyboard.press(`Digit${i + 1}`);
+      assert.equal(await star.getAttribute('aria-pressed'), before === 'true' ? 'false' : 'true', `key ${i + 1} toggles star ${i}`);
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
+      assert.equal(await input.inputValue(), '', `digit ${i + 1} is not typed into input`);
+    }
+
+    // Shift+1 ("!") must NOT match plain "1".
+    {
+      const star0 = page.locator('#dictation-card-star-0');
+      const before = await star0.getAttribute('aria-pressed');
+      await page.keyboard.press('Shift+Digit1');
+      assert.equal(await star0.getAttribute('aria-pressed'), before, 'Shift+1 does not trigger star 1');
+      await input.fill('');
     }
 
     // (d) Holding a key (repeat: true) does not toggle the star repeatedly.
@@ -550,47 +561,62 @@ try {
         const target = document.getElementById('dictation-practice-input');
         for (let k = 0; k < 3; k++) {
           target.dispatchEvent(new KeyboardEvent('keydown', {
-            key: '1', code: 'Digit1', altKey: true, repeat: true, bubbles: true, cancelable: true,
+            key: '1', code: 'Digit1', repeat: true, bubbles: true, cancelable: true,
           }));
         }
       });
       assert.equal(await star0.getAttribute('aria-pressed'), before, 'repeat keydown events are ignored');
     }
 
-    // Mask toggle: Alt+H
+    // Mask toggle: ArrowUp (↑)
     const maskBtn = page.locator('#dictation-practice-mask-toggle');
     assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
-    await page.keyboard.press('Alt+KeyH');
-    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'Alt+H turns mask on');
-    await page.keyboard.press('Alt+KeyH');
-    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false', 'Alt+H turns mask off');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'ArrowUp turns mask on');
+    await page.keyboard.press('ArrowUp');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false', 'ArrowUp turns mask off');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'dictation-practice-input');
 
-    // Master: Alt+T marks word mastered (xong 1/5 từ) and advances.
+    // Focusing a button and pressing Enter activates ONLY that button, NOT Replay.
+    {
+      const spokenBeforeBtnEnter = await spokenCount(page);
+      await maskBtn.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(100);
+      assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'Enter on focused button activates the button');
+      assert.equal(await spokenCount(page), spokenBeforeBtnEnter, 'Enter on focused button does NOT trigger Replay');
+      await page.keyboard.press('Enter');
+      assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
+      await input.focus();
+    }
+
+    // Master: ArrowRight (→) marks word mastered (xong 1/5 từ) and advances.
     await page.locator('#dictation-practice-group', { hasText: 'xong 0/5 từ' }).waitFor();
     since = await spokenCount(page);
-    await page.keyboard.press('Alt+KeyT');
+    await page.keyboard.press('ArrowRight');
     await nextQuestion(page, since);
     await page.locator('#dictation-practice-group', { hasText: 'xong 1/5 từ' }).waitFor();
 
-    // Skip / Next: Ctrl+ArrowDown advances to next word.
+    // Skip / Next: ArrowDown (↓) advances to next word.
     const wordBeforeSkip = (await lastSpoken(page)).text;
     since = await spokenCount(page);
-    await page.keyboard.press('Control+ArrowDown');
+    await page.keyboard.press('ArrowDown');
     const wordAfterSkip = await nextQuestion(page, since);
-    assert.notEqual(wordAfterSkip, wordBeforeSkip, 'Ctrl+ArrowDown advances to next word');
+    assert.notEqual(wordAfterSkip, wordBeforeSkip, 'ArrowDown advances to next word');
 
-    // Replay shortcut does NOT fire after the question is answered.
+    // Replay shortcut (Enter) does NOT fire after the question is answered.
     await choose(page, wordAfterSkip).click();
     await page.locator('#dictation-practice-feedback').waitFor();
     const spokenAfterAnswer = await spokenCount(page);
-    await page.keyboard.press('Control+Enter');
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('Enter');
     await page.waitForTimeout(150);
     assert.equal(await spokenCount(page), spokenAfterAnswer, 'Replay shortcut disabled after answering');
     // Wait for next round to start cleanly.
     await nextQuestion(page, spokenAfterAnswer);
 
-    // (e) Customize shortcuts via <details> panel: reject plain/duplicate/forbidden, Esc cancels, new key works & persists, Reset restores.
+    // (e) Customize shortcuts via <details> panel: reject letter/disallowed/duplicate/forbidden, Esc cancels,
+    //     assign plain key ("/") and Ctrl/Alt combo ("Alt+W"), persist in v2 key across reload, Reset restores plain defaults.
     const details = page.locator('#dictation-word-shortcuts');
     assert.equal(await details.getAttribute('open'), null, 'shortcuts panel collapsed by default');
     await page.locator('#dictation-word-shortcuts-summary').click();
@@ -602,15 +628,15 @@ try {
     assert.match(await page.locator('#dictation-shortcut-prompt-toggleMask').innerText(), /Nhấn tổ hợp phím mới… \(Esc để hủy\)/);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#dictation-shortcut-prompt-toggleMask').count(), 0);
-    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + H');
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), '↑');
 
-    // Reject plain key, Shift-only, duplicate, and browser-forbidden combos.
+    // Reject plain letter, disallowed plain key (Space), duplicate (1), and browser-forbidden combos (Ctrl+T, F5).
     await page.locator('#dictation-shortcut-edit-toggleMask').click();
     await page.keyboard.press('KeyK');
-    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Cần có Ctrl hoặc Alt');
-    await page.keyboard.press('Shift+KeyK');
-    assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Cần có Ctrl hoặc Alt');
-    await page.keyboard.press('Alt+Digit1');
+    assert.match(await page.locator('#dictation-shortcut-error').innerText(), /Phím chữ sẽ bị gõ vào ô/);
+    await page.keyboard.press('Space');
+    assert.match(await page.locator('#dictation-shortcut-error').innerText(), /không dùng làm phím đơn/);
+    await page.keyboard.press('Digit1');
     assert.match(await page.locator('#dictation-shortcut-error').innerText(), /Sao ô 1/);
     await page.evaluate(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 't', code: 'KeyT', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -621,53 +647,69 @@ try {
     });
     assert.equal(await page.locator('#dictation-shortcut-error').innerText(), 'Phím này trình duyệt đã dùng');
 
-    // Assign valid new combo Alt+K to toggleMask.
-    await page.keyboard.press('Alt+KeyK');
+    // Assign valid new plain key "/" to toggleMask.
+    await page.keyboard.press('Slash');
     assert.equal(await page.locator('#dictation-shortcut-error').count(), 0);
-    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + K');
-    assert.match(await maskBtn.getAttribute('title'), /\(Alt \+ K\)$/);
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), '/');
+    assert.match(await maskBtn.getAttribute('title'), /\(\/\)$/);
 
-    // Old combo Alt+H does nothing; new combo Alt+K toggles mask.
+    // Also verify Ctrl/Alt combos (Alt+W) are still assignable.
+    await page.locator('#dictation-shortcut-edit-master').click();
+    await page.keyboard.press('Alt+KeyW');
+    assert.equal(await page.locator('#dictation-shortcut-error').count(), 0);
+    assert.equal(await page.locator('#dictation-shortcut-kbd-master').innerText(), 'Alt + W');
+
+    // Old plain key ArrowUp does nothing; new plain key "/" toggles mask without typing "/" into input.
     await input.focus();
     assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
-    await page.keyboard.press('Alt+KeyH');
+    await page.keyboard.press('ArrowUp');
     assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false', 'old shortcut no longer triggers');
-    await page.keyboard.press('Alt+KeyK');
-    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'new shortcut triggers');
-    await page.keyboard.press('Alt+KeyK');
+    await page.keyboard.press('Slash');
+    assert.equal(await maskBtn.getAttribute('aria-pressed'), 'true', 'new plain shortcut triggers');
+    assert.equal(await input.inputValue(), '', 'custom plain shortcut is not typed into input');
+    await page.keyboard.press('Slash');
     assert.equal(await maskBtn.getAttribute('aria-pressed'), 'false');
 
-    // Reload preserves the customized shortcut.
+    // Verify stored under v2 key and survives reload; legacy v1 key is ignored.
+    assert.ok(await page.evaluate(() => Boolean(localStorage.getItem('vocabmaster_dictation_word_keys_v2'))));
+    await page.evaluate(() => {
+      localStorage.setItem('vocabmaster_dictation_word_keys', JSON.stringify({ toggleMask: 'Alt+H' }));
+    });
     await page.reload();
     await page.locator('#nav-tab-dictation').click();
     await page.locator('#dictation-section-words').click();
     await page.waitForFunction(() => window.__spoken.length >= 1);
-    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ K\)$/);
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(\/\)$/);
     await page.locator('#dictation-practice-input').focus();
-    await page.keyboard.press('Alt+KeyK');
+    await page.keyboard.press('Slash');
     assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'true', 'custom shortcut survives reload');
-    await page.keyboard.press('Alt+KeyK');
+    await page.keyboard.press('Slash');
 
     // (f) Shortcuts do NOT run when focused inside another input/select field.
     await page.locator('#voice-settings-toggle').click();
     await page.locator('#voice-settings-panel').waitFor();
     const rateInput = page.locator('#voice-settings-panel input[type="range"]').first();
     await rateInput.focus();
-    await page.keyboard.press('Alt+KeyK');
-    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'false', 'shortcut ignored inside another field');
+    await page.keyboard.press('Slash');
+    assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'false', 'plain shortcut ignored inside another field');
+    await page.keyboard.press('Alt+KeyW');
+    assert.equal(await page.locator('#dictation-practice-group').innerText().then(t => t.includes('xong 0/5')), true, 'Ctrl/Alt shortcut ignored inside another field');
     await page.locator('#voice-settings-toggle').click();
 
-    // Reset to defaults restores Alt+H and clears custom binding.
+    // Reset to defaults restores plain-key defaults (ArrowUp, ArrowRight, etc.) and clears legacy key.
     await page.locator('#dictation-word-shortcuts-summary').click();
     await page.locator('#dictation-shortcuts-reset').click();
-    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), 'Alt + H');
-    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(Alt \+ H\)$/);
+    assert.equal(await page.locator('#dictation-shortcut-kbd-toggleMask').innerText(), '↑');
+    assert.equal(await page.locator('#dictation-shortcut-kbd-master').innerText(), '→');
+    assert.equal(await page.locator('#dictation-shortcut-kbd-replay').innerText(), 'Enter');
+    assert.match(await page.locator('#dictation-practice-mask-toggle').getAttribute('title'), /\(↑\)$/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('vocabmaster_dictation_word_keys')), null, 'legacy key cleaned up on write');
     await page.locator('#dictation-practice-input').focus();
-    await page.keyboard.press('Alt+KeyK');
+    await page.keyboard.press('Slash');
     assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'false');
-    await page.keyboard.press('Alt+KeyH');
+    await page.keyboard.press('ArrowUp');
     assert.equal(await page.locator('#dictation-practice-mask-toggle').getAttribute('aria-pressed'), 'true');
-    await page.keyboard.press('Alt+KeyH');
+    await page.keyboard.press('ArrowUp');
 
     assert.deepEqual(errors, []);
     assert.deepEqual(consoleErrors, []);
