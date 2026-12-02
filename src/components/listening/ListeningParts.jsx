@@ -52,7 +52,7 @@ export function AutoFocusToggle({ id, enabled, onToggle }) {
  * typing input (hidden once answered).
  */
 export function PromptCard({
-  label, hint, isPlaying, listenCount, answered, replayId, onReplay, voiceStatus = '', inputId, inputRef, value, onChange,
+  label, hint, isPlaying, listenCount, answered, replayId, onReplay, replayTitle, voiceStatus = '', inputId, inputRef, value, onChange,
 }) {
   return (
     <div className="vm-card rounded-2xl p-5 mb-5 flex flex-col gap-4">
@@ -101,6 +101,7 @@ export function PromptCard({
             id={replayId}
             onClick={onReplay}
             disabled={answered}
+            title={replayTitle}
             className="
               vm-btn vm-btn-primary flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm
               disabled:opacity-50 shrink-0
@@ -167,11 +168,12 @@ export function AnswerGrid({ children }) {
   return <div className="grid grid-cols-2 gap-3 sm:gap-4 mb-6">{children}</div>;
 }
 
-export function SkipButton({ id, answered, onClick }) {
+export function SkipButton({ id, answered, onClick, title }) {
   return (
     <button
       id={id}
       onClick={onClick}
+      title={title}
       className="
         vm-btn flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold
         bg-[var(--sb-paper-card)] hover:bg-[var(--sb-paper-deep)] border-2 border-[var(--sb-ink)]
