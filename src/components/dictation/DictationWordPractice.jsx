@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, Check, CheckCircle2, Eye, EyeOff, Star, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, Check, CheckCircle2, Eye, EyeOff, Mic, Star, Volume2, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
@@ -139,6 +139,7 @@ export default function DictationWordPractice({ store }) {
   const [hardOnly, setHardOnly] = useState(false);
   const [picker] = useState(() => createWordPicker());
   const [wordsMasked, setWordsMasked] = useState(() => readDictationWordsMasked(safeLocalStorage()));
+  const [showReminder, setShowReminder] = useState(true);
   const [autoFocusInput, toggleAutoFocus] = useAutoFocusPref();
   const inputRef = useRef(null);
 
@@ -195,6 +196,30 @@ export default function DictationWordPractice({ store }) {
 
   return (
     <div>
+      {showReminder && (
+        <div
+          id="dictation-practice-reminder"
+          role="note"
+          className="mb-4 flex items-center justify-between gap-3 flex-wrap bg-[var(--sb-ochre-soft)] border-2 border-[var(--sb-ink)] rounded-2xl px-4 py-3 shadow-[var(--sb-shadow-sm)]"
+        >
+          <p className="flex items-center gap-2 text-sm font-bold text-[var(--sb-ink)] min-w-0">
+            <span className="inline-flex items-center gap-1 text-[var(--sb-ochre-text)] shrink-0" aria-hidden="true">
+              <Volume2 size={17} />
+              <Mic size={16} />
+            </span>
+            <span className="min-w-0">Nhớ làm: ① Nghe{'\u00A0 '}② Gõ từ{'\u00A0 '}③ Đọc to theo 1–2 lần</span>
+          </p>
+          <button
+            id="dictation-practice-reminder-dismiss"
+            type="button"
+            onClick={() => setShowReminder(false)}
+            className="vm-btn px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl text-xs font-bold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] shrink-0"
+          >
+            Đã nhớ
+          </button>
+        </div>
+      )}
+
       {/* ── Stats bar + auto-open keyboard + voice ── */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <StatsBar score={game.score} total={game.totalPlayed} />
