@@ -4,7 +4,7 @@ import { speakWithSettings } from '../../utils/voiceSpeech';
 import { parseWordImport } from '../../utils/dictationWordImport';
 import { normalizeWord } from '../../utils/dictationCheck';
 import VoiceSettings from '../VoiceSettings';
-import DictationWordPractice from './DictationWordPractice';
+import DictationWordPractice, { HardStarButton, LevelBadge } from './DictationWordPractice';
 
 const VIEWS = [
   { id: 'listen', label: 'Luyện nghe', Icon: Headphones },
@@ -72,6 +72,8 @@ function DictationWordList({ store }) {
             <li key={w.id} id={`dictation-word-${w.id}`} className="vm-card vm-card-interactive rounded-2xl p-4 flex flex-col justify-between gap-3 min-w-0">
               <p lang="en" className="text-[var(--sb-ink)] font-bold text-base sm:text-lg leading-snug break-words">{w.word}</p>
               <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-[var(--sb-ink-border)]">
+                <span className="mr-auto"><LevelBadge word={w} /></span>
+                <HardStarButton word={w} onToggle={() => store.toggleWordHard(w.id)} />
                 <button type="button" onClick={() => speakWithSettings(w.word, { itemKey: `word:${w.id}`, cycleVoices: true })} aria-label={`Nghe từ ${w.word}`} className="vm-btn p-2 rounded-xl text-[var(--sb-terracotta-text)] hover:text-[var(--sb-terracotta-hover)] hover:bg-[var(--sb-paper-deep)] shrink-0">
                   <Volume2 size={16} />
                 </button>

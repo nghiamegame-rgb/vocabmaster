@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Bookmark, CheckCircle2, XCircle } from 'lucide-react';
+import { AlertCircle, Bookmark, CheckCircle2, Star, XCircle } from 'lucide-react';
 import VoiceSettings from '../VoiceSettings';
 import { useListeningGame } from '../listening/useListeningGame';
 import { useAutoFocusPref } from '../listening/useAutoFocusPref';
@@ -7,7 +7,7 @@ import {
   StatsBar, AutoFocusToggle, PromptCard, AnswerFeedback, AnswerGrid, SkipButton,
 } from '../listening/ListeningParts';
 import {
-  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, practiceFilterOptions,
+  buildWordRound, createWordPicker, filterPracticeWords, isTypedWord, practiceFilterOptions, wordLevel,
 } from '../../utils/dictationPractice';
 
 /** Long words get smaller text so they rarely have to break on narrow phones. */
@@ -34,19 +34,81 @@ function WordChoice({ word, state, onClick, index }) {
   );
 }
 
-function FilterSwitch({ id, label, count, checked, onToggle }) {
+// Same labels/colours as LEVEL_FILTER_OPTIONS / LEVEL_BG in ListeningReview.jsx (copied: that file is not changed).
+const LEVEL_FILTER_OPTIONS = [
+  { value: null, label: 'All Levels' },
+  { value: 1, label: 'L1 New' },
+  { value: 2, label: 'L2 Familiar' },
+  { value: 3, label: 'L3 Learning' },
+  { value: 4, label: 'L4 Proficient' },
+  { value: 5, label: 'L5 Mastered' },
+];
+const LEVEL_BG = {
+  1: 'bg-[var(--sb-berry-btn)]',
+  2: 'bg-[var(--sb-clay-text)]',
+  3: 'bg-[var(--sb-ochre-text)]',
+  4: 'bg-[var(--sb-lagoon)]',
+  5: 'bg-[var(--sb-forest-btn)]',
+};
+
+export function LevelBadge({ word, id }) {
+  const level = wordLevel(word);
+  return <span id={id} className={`px-2 py-0.5 rounded-full font-bold text-white text-sm ${LEVEL_BG[level]}`}>L{level}</span>;
+}
+
+/** Star toggle for one saved word (≥44 px tap target). */
+export function HardStarButton({ word, onToggle, id }) {
+  const on = word.hardMarked === true;
+  return (
+    <button
+      id={id} type="button" onClick={onToggle} aria-pressed={on}
+      aria-label={on ? `Bỏ đánh dấu từ khó: ${word.word}` : `Đánh dấu từ khó: ${word.word}`}
+      title={on ? 'Bỏ đánh dấu từ khó' : 'Đánh dấu từ khó'}
+      className="vm-btn inline-flex items-center justify-center min-h-[44px] min-w-[44px] rounded-xl text-[var(--sb-ochre-text)] hover:bg-[var(--sb-ochre-soft)] shrink-0"
+    >
+      <Star size={18} className={on ? 'fill-[var(--sb-ochre)]' : ''} aria-hidden="true" />
+    </button>
+  );
+}
+
+function FilterSwitch({ id, label, count, checked, onToggle, icon = null }) {
   return (
     <div className="flex items-center justify-between gap-3">
       <span className="flex items-center gap-2 flex-wrap min-w-0">
-        <span className="text-[var(--sb-ink)] text-xs font-semibold">{label}</span>
-        <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[var(--sb-ochre-soft)] text-[var(--sb-ochre-text)] border border-[var(--sb-ochre-text)]/35">{count} từ</span>
+        {icon}
+        <span className="text-[var(--sb-ink)] text-sm font-semibold">{label}</span>
+        <span className="px-2 py-0.5 rounded-full text-sm font-bold bg-[var(--sb-ochre-soft)] text-[var(--sb-ochre-text)] border border-[var(--sb-ochre-text)]/35">{count} từ</span>
       </span>
       <button
         id={id} type="button" onClick={onToggle} aria-pressed={checked} aria-label={label}
-        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 ${checked ? 'bg-[var(--sb-ochre-text)]' : 'bg-[var(--sb-ink-soft)]'}`}
+        className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 items-center justify-center shrink-0"
       >
-        <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${checked ? 'translate-x-4' : 'translate-x-0.5'}`} />
+        <span className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-200 ${checked ? 'bg-[var(--sb-ochre-text)]' : 'bg-[var(--sb-ink-soft)]'}`}>
+          <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${checked ? 'translate-x-4' : 'translate-x-0.5'}`} />
+        </span>
       </button>
+    </div>
+  );
+}
+
+function LevelChips({ active, counts, total, onSelect }) {
+  return (
+    <div>
+      <p className="text-[var(--sb-ink-soft)] text-sm font-semibold uppercase tracking-wider mb-2">Level</p>
+      <div className="flex items-center gap-2 flex-wrap">
+        {LEVEL_FILTER_OPTIONS.map(opt => (
+          <button
+            key={String(opt.value)} id={`dictation-practice-level-${opt.value ?? 'all'}`} type="button"
+            onClick={() => onSelect(opt.value)} aria-pressed={active === opt.value}
+            className={`vm-btn flex items-center gap-1.5 px-4 py-1.5 min-h-[44px] sm:min-h-0 rounded-full text-sm font-medium border ${active === opt.value
+              ? 'vm-btn-primary border-[var(--sb-ink)]'
+              : 'bg-[var(--sb-paper-card)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)] border-[var(--sb-ink-border)]'}`}
+          >
+            <span>{opt.label}</span>
+            <span className="ml-0.5 text-sm">({opt.value === null ? total : counts[opt.value]})</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
@@ -60,12 +122,14 @@ export default function DictationWordPractice({ store }) {
   const words = store.words;
   const [wrongOnly, setWrongOnly] = useState(false);
   const [newOnly, setNewOnly] = useState(false);
+  const [level, setLevel] = useState(null);
+  const [hardOnly, setHardOnly] = useState(false);
   const [picker] = useState(() => createWordPicker());
   const [autoFocusInput, toggleAutoFocus] = useAutoFocusPref();
   const inputRef = useRef(null);
 
   const options = practiceFilterOptions(words);
-  const pool = filterPracticeWords(words, { wrongOnly, newOnly });
+  const pool = filterPracticeWords(words, { wrongOnly, newOnly, level, hardOnly });
   // Offered while it has something to select, and kept while switched on so it can be switched off.
   const showWrong = options.wrongCount > 0 || wrongOnly;
   const showNew = options.newCount > 0 || newOnly;
@@ -73,7 +137,7 @@ export default function DictationWordPractice({ store }) {
   const game = useListeningGame({
     pool,
     minPool: 1,
-    resetKey: JSON.stringify([wrongOnly, newOnly]),
+    resetKey: JSON.stringify([wrongOnly, newOnly, level, hardOnly]),
     holdFeedback: true,
     buildRound: (current, previousId) => buildWordRound({ pool: current, words, previousId, picker }),
     textOf: word => word.word,
@@ -82,12 +146,14 @@ export default function DictationWordPractice({ store }) {
     cycleVoices: true,
     onAnswer: (word, isCorrect) => {
       picker.record(word.id, isCorrect);
-      store.recordWordListen(word.id, isCorrect);
+      store.recordWordListen(word.id, isCorrect, { level: true });
     },
     autoFocusInput,
     inputRef,
   });
   const { round, answered } = game;
+  // The round keeps the word as it was asked; level/star shown after answering are the stored ones.
+  const answeredWord = round && (words.find(w => w.id === round.correct.id) || round.correct);
 
   // A word on screen was removed (e.g. by sync from another device): new question.
   const liveIds = words.map(w => w.id).join('|');
@@ -113,13 +179,16 @@ export default function DictationWordPractice({ store }) {
         <VoiceSettings multiVoice />
       </div>
 
-      {/* ── Filters (only those the saved words can use) ── */}
-      {(showWrong || showNew) && (
-        <div id="dictation-practice-filters" className="vm-panel rounded-2xl p-4 sm:p-5 mb-6 space-y-3.5">
+      {/* ── Filters: level and star always; the others only when the saved words can use them ── */}
+      <div id="dictation-practice-filters" className="vm-panel rounded-2xl p-4 sm:p-5 mb-6 space-y-3.5">
+          <LevelChips active={level} counts={options.levelCounts} total={words.length} onSelect={setLevel} />
+          <FilterSwitch
+            id="dictation-practice-hard" label="Chỉ từ khó ⭐" count={options.hardCount} checked={hardOnly} onToggle={() => setHardOnly(v => !v)}
+            icon={<Star size={16} aria-hidden="true" className={hardOnly ? 'fill-[var(--sb-ochre)] text-[var(--sb-ochre-text)]' : 'text-[var(--sb-ochre-text)]'} />}
+          />
           {showWrong && <FilterSwitch id="dictation-practice-wrong" label="Chỉ từ hay nghe sai" count={options.wrongCount} checked={wrongOnly} onToggle={() => setWrongOnly(v => !v)} />}
           {showNew && <FilterSwitch id="dictation-practice-new" label="Chưa luyện" count={options.newCount} checked={newOnly} onToggle={() => setNewOnly(v => !v)} />}
-        </div>
-      )}
+      </div>
 
       {!round ? (
         game.hasEnough ? (
@@ -134,7 +203,7 @@ export default function DictationWordPractice({ store }) {
               <p className="text-[var(--sb-ochre-text)] font-semibold text-sm">Không còn từ nào khớp bộ lọc.</p>
               <button
                 id="dictation-practice-clear" type="button"
-                onClick={() => { setWrongOnly(false); setNewOnly(false); }}
+                onClick={() => { setWrongOnly(false); setNewOnly(false); setLevel(null); setHardOnly(false); }}
                 className="vm-btn px-3 py-1.5 rounded-xl text-xs font-semibold bg-[var(--sb-paper-card)] border-2 border-[var(--sb-ink)] text-[var(--sb-ink)] hover:bg-[var(--sb-paper-deep)]"
               >Bỏ bộ lọc</button>
             </div>
@@ -163,6 +232,11 @@ export default function DictationWordPractice({ store }) {
                 {game.isCorrectAnswer
                   ? <>Excellent! You heard <span className="underline underline-offset-2 ml-1">{round.correct.word}</span></>
                   : <>Wrong. The answer was <span className="font-bold ml-1">{round.correct.word}</span></>}
+                {/* Level/star only after answering, next to the revealed word. */}
+                <span className="ml-auto flex items-center gap-1">
+                  <LevelBadge id="dictation-practice-level-badge" word={answeredWord} />
+                  <HardStarButton id="dictation-practice-star" word={answeredWord} onToggle={() => store.toggleWordHard(answeredWord.id)} />
+                </span>
               </AnswerFeedback>
             </div>
           )}
