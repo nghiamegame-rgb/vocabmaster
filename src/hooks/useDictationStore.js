@@ -3,6 +3,7 @@ import { readDictationData, writeDictationData, getDictationDeviceId } from '../
 import {
   addLesson as addLessonTo, deleteLesson as deleteLessonFrom, recordSentenceResult as recordResultIn,
   saveWord as saveWordIn, saveWords as saveWordsIn, unsaveWord as unsaveWordIn, recordWordListen as recordListenIn, lessonsOf,
+  recordWordLevel as recordLevelIn, toggleWordHard as toggleHardIn,
 } from '../utils/dictationModel';
 import { canonicalJson, liveRecords, mergeDictationData, validateDictationData } from '../utils/dictationSyncMerge';
 import { DICTATION_SYNC_URL, dictationSyncMessage, fetchDictationFromCloud, pushDictationToCloud } from '../utils/dictationCloud';
@@ -167,8 +168,14 @@ export function useDictationStore({ url = DICTATION_SYNC_URL } = {}) {
     return live ? (unsaveWord(id) ? 'removed' : 'error') : saveWord(word);
   }, [saveWord, unsaveWord]);
 
-  const recordWordListen = useCallback((wordId, isCorrect) =>
-    Boolean(commit(current => recordListenIn(current, wordId, isCorrect, deviceId))), [commit, deviceId]);
+  /** Listen counters; with { level: true } (Dictation → Luyện nghe only) also the word's L1–L5. */
+  const recordWordListen = useCallback((wordId, isCorrect, { level = false } = {}) =>
+    Boolean(commit(current => {
+      const counted = recordListenIn(current, wordId, isCorrect, deviceId);
+      return level ? recordLevelIn(counted, wordId, isCorrect) : counted;
+    })), [commit, deviceId]);
+
+  const toggleWordHard = useCallback(wordId => Boolean(commit(current => toggleHardIn(current, wordId))), [commit]);
 
   /** Restores a JSON backup by MERGING it (never replaces or deletes anything). */
   const importBackup = useCallback(json => {
@@ -200,7 +207,7 @@ export function useDictationStore({ url = DICTATION_SYNC_URL } = {}) {
     storageError, locked: Boolean(initial.error),
     syncStatus: sync.status, syncMessage: sync.message, lastSyncedAt: sync.lastSyncedAt, syncNow,
     addLesson, deleteLesson, recordSentenceResult,
-    saveWord, importWords, unsaveWord, toggleWord, isWordSaved, recordWordListen,
+    saveWord, importWords, unsaveWord, toggleWord, isWordSaved, recordWordListen, toggleWordHard,
     importBackup, exportBackup,
   };
 }

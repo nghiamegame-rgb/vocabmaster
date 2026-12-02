@@ -5,6 +5,8 @@
 // device cannot bring the record back. Merge rules per record (same id):
 //   • content fields: the version with the larger updatedAt wins (deterministic tie-break);
 //   • sentence result: the larger lastResultAt wins;
+//   • word level {level, currentStreak, levelAt} and star {hardMarked, hardAt}: two separate
+//     groups; the larger levelAt / hardAt wins the whole group (missing on one side → the other);
 //   • counters (attempts, listen): kept per device and merged with max, so
 //     increments made on two devices are both kept and replays do not double-count.
 
@@ -49,6 +51,11 @@ export function validateDictationWord(w) {
   if (!isStr(w.sentenceId ?? '', 120) || !isStr(w.sentence ?? '', 2000) || !isStr(w.lessonTitle ?? '', 200)) return 'bad source';
   if (!isTime(w.savedAt) || !isTime(w.updatedAt)) return 'bad time';
   if (w.deletedAt !== undefined && w.deletedAt !== null && !isTime(w.deletedAt)) return 'bad deletedAt';
+  if (w.level !== undefined && !(Number.isInteger(w.level) && w.level >= 1 && w.level <= 5)) return 'bad level';
+  if (w.currentStreak !== undefined && !isCount(w.currentStreak)) return 'bad currentStreak';
+  if (w.levelAt !== undefined && !isTime(w.levelAt)) return 'bad levelAt';
+  if (w.hardMarked !== undefined && typeof w.hardMarked !== 'boolean') return 'bad hardMarked';
+  if (w.hardAt !== undefined && !isTime(w.hardAt)) return 'bad hardAt';
   if (w.listen !== undefined) return counterError(w.listen, true);
   return '';
 }
@@ -90,6 +97,18 @@ function newerContent(a, b, fields) {
   return canonicalJson(ca) >= canonicalJson(cb) ? ca : cb;
 }
 
+const LEVEL_GROUP = ['level', 'currentStreak', 'levelAt'];
+const HARD_GROUP = ['hardMarked', 'hardAt'];
+
+/** Fields stamped by `at`: the larger stamp wins the whole group; a side without the group never wins. */
+function newerGroup(a, b, fields, at) {
+  const ga = pick(a, fields), gb = pick(b, fields);
+  if (!Object.keys(ga).length) return gb;
+  if (!Object.keys(gb).length) return ga;
+  if ((a[at] || 0) !== (b[at] || 0)) return (a[at] || 0) > (b[at] || 0) ? ga : gb;
+  return canonicalJson(ga) >= canonicalJson(gb) ? ga : gb;
+}
+
 function maxCounters(a = {}, b = {}) {
   const out = {};
   for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) out[key] = Math.max(a[key] || 0, b[key] || 0);
@@ -120,7 +139,8 @@ export function mergeDictationSentence(a, b) {
 
 export function mergeDictationWord(a, b) {
   if (!a) a = b; if (!b) b = a; // a single record is normalised too
-  const merged = newerContent(a, b, WORD_CONTENT);
+  const merged = Object.assign(newerContent(a, b, WORD_CONTENT),
+    newerGroup(a, b, LEVEL_GROUP, 'levelAt'), newerGroup(a, b, HARD_GROUP, 'hardAt'));
   const listen = maxListen(a.listen, b.listen);
   if (Object.keys(listen).length) merged.listen = listen;
   return merged;

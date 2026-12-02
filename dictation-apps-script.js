@@ -86,6 +86,11 @@ function dictValidateWord(w) {
   if (!dictIsStr(opt(w.sentenceId), 120) || !dictIsStr(opt(w.sentence), 2000) || !dictIsStr(opt(w.lessonTitle), 200)) return 'bad source';
   if (!dictIsTime(w.savedAt) || !dictIsTime(w.updatedAt)) return 'bad time';
   if (w.deletedAt !== undefined && w.deletedAt !== null && !dictIsTime(w.deletedAt)) return 'bad deletedAt';
+  if (w.level !== undefined && !(dictIsCount(w.level) && w.level >= 1 && w.level <= 5)) return 'bad level';
+  if (w.currentStreak !== undefined && !dictIsCount(w.currentStreak)) return 'bad currentStreak';
+  if (w.levelAt !== undefined && !dictIsTime(w.levelAt)) return 'bad levelAt';
+  if (w.hardMarked !== undefined && typeof w.hardMarked !== 'boolean') return 'bad hardMarked';
+  if (w.hardAt !== undefined && !dictIsTime(w.hardAt)) return 'bad hardAt';
   if (w.listen !== undefined) return dictCounterError(w.listen, true);
   return '';
 }
@@ -130,6 +135,24 @@ function dictNewerContent(a, b, fields) {
   return dictCanonicalJson(ca) >= dictCanonicalJson(cb) ? ca : cb;
 }
 
+var DICT_LEVEL_GROUP = ['level', 'currentStreak', 'levelAt'];
+var DICT_HARD_GROUP = ['hardMarked', 'hardAt'];
+
+/** Fields stamped by `at`: the larger stamp wins the whole group; a side without the group never wins. */
+function dictNewerGroup(a, b, fields, at) {
+  var ga = dictPick(a, fields), gb = dictPick(b, fields);
+  if (!Object.keys(ga).length) return gb;
+  if (!Object.keys(gb).length) return ga;
+  var ta = a[at] || 0, tb = b[at] || 0;
+  if (ta !== tb) return ta > tb ? ga : gb;
+  return dictCanonicalJson(ga) >= dictCanonicalJson(gb) ? ga : gb;
+}
+
+function dictAssign(target, source) {
+  Object.keys(source).forEach(function (k) { target[k] = source[k]; });
+  return target;
+}
+
 function dictUnionKeys(a, b) {
   var seen = {}, keys = [];
   Object.keys(a || {}).concat(Object.keys(b || {})).forEach(function (k) { if (!seen[k]) { seen[k] = true; keys.push(k); } });
@@ -153,6 +176,8 @@ function dictMergeSentence(a, b) {
 function dictMergeWord(a, b) {
   if (!a) a = b; if (!b) b = a;
   var merged = dictNewerContent(a, b, DICT_WORD_CONTENT);
+  dictAssign(merged, dictNewerGroup(a, b, DICT_LEVEL_GROUP, 'levelAt'));
+  dictAssign(merged, dictNewerGroup(a, b, DICT_HARD_GROUP, 'hardAt'));
   var listen = {};
   dictUnionKeys(a.listen, b.listen).forEach(function (k) {
     var x = (a.listen || {})[k] || {}, y = (b.listen || {})[k] || {};
