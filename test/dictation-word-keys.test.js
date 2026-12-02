@@ -4,6 +4,8 @@
 import assert from 'node:assert/strict';
 import {
   ALLOWED_PLAIN_KEYS,
+  PLAIN_KEY_CHOICES,
+  UNREADABLE_KEY_ERROR,
   DEFAULT_WORD_KEYS,
   DICTATION_WORD_KEYS_KEY,
   LEGACY_DICTATION_WORD_KEYS_KEY,
@@ -71,9 +73,17 @@ function memoryStorage(initial = {}) {
   assert.equal(normalizeEventToCombo({ key: 'ArrowUp', code: 'ArrowUp' }), 'ArrowUp');
   assert.equal(normalizeEventToCombo({ key: 'ArrowDown', code: 'ArrowDown' }), 'ArrowDown');
   assert.equal(normalizeEventToCombo({ key: 'ArrowRight', code: 'ArrowRight' }), 'ArrowRight');
-  // Composing, IME Process, Meta, or modifier-only events return null.
-  assert.equal(normalizeEventToCombo({ code: 'Digit1', key: '1', isComposing: true }), null);
-  assert.equal(normalizeEventToCombo({ code: 'Digit1', key: 'Process' }), null);
+  // Input-method events (Vietnamese Telex/VNI: key "Process", isComposing) are read from `code`.
+  assert.equal(normalizeEventToCombo({ code: 'Digit1', key: '1', isComposing: true }), '1');
+  assert.equal(normalizeEventToCombo({ code: 'Digit5', key: 'Process' }), '5');
+  assert.equal(normalizeEventToCombo({ code: 'Enter', key: 'Process' }), 'Enter');
+  assert.equal(normalizeEventToCombo({ code: 'ArrowLeft', key: 'Process' }), 'ArrowLeft');
+  assert.equal(normalizeEventToCombo({ code: 'Escape', key: 'Process' }), 'Escape');
+  assert.equal(normalizeEventToCombo({ code: 'Slash', key: 'Process' }), '/');
+  assert.equal(normalizeEventToCombo({ code: 'KeyH', key: 'Process' }), 'H', 'letters are read so they can be refused with a reason');
+  assert.equal(normalizeEventToCombo({ code: '', key: 'Process' }), null, 'unreadable key');
+  assert.equal(normalizeEventToCombo({ key: 'Process' }), null);
+  // Meta or modifier-only events return null.
   assert.equal(normalizeEventToCombo({ metaKey: true, code: 'KeyH', key: 'h' }), null);
   assert.equal(normalizeEventToCombo({ altKey: true, key: 'Alt', code: 'AltLeft' }), null);
   assert.equal(isModifierOnlyEvent({ key: 'Control', code: 'ControlLeft' }), true);
@@ -107,7 +117,7 @@ function memoryStorage(initial = {}) {
     const res = validateWordShortcut(letter, 'toggleMask', emptyBindings);
     assert.equal(res.ok, false, `${letter} should be rejected`);
     assert.equal(res.reason, 'plain_letter');
-    assert.match(res.error, /Phím chữ sẽ bị gõ vào ô/);
+    assert.match(res.error, /^Chữ cái sẽ bị gõ vào ô\. Hãy chọn số, mũi tên hoặc Enter, hoặc bấm vào một phím bên dưới\.$/);
     assert.ok(!/Cần có Ctrl hoặc Alt/.test(res.error), 'old modifier-only message removed');
   }
 
@@ -116,7 +126,14 @@ function memoryStorage(initial = {}) {
     assert.equal(res.ok, false, `plain ${disallowed} should be rejected`);
     assert.equal(res.reason, 'plain_disallowed');
     assert.ok(!/Cần có Ctrl hoặc Alt/.test(res.error), 'old modifier-only message removed');
+    assert.match(res.error, /bấm vào một phím bên dưới\.$/, 'every refusal says what to do instead');
   }
+  assert.match(validateWordShortcut('Space', 'toggleMask', emptyBindings).error, /^Phím cách không dùng/);
+  assert.match(validateWordShortcut('Shift+1', 'toggleMask', emptyBindings).error, /^Không cần giữ Shift\./);
+  // The on-screen key choices are exactly the allowed plain keys, in the order shown.
+  assert.deepEqual([...PLAIN_KEY_CHOICES].sort(), [...ALLOWED_PLAIN_KEYS].sort());
+  assert.deepEqual(PLAIN_KEY_CHOICES.slice(10), ['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', '/', ';', '[', ']', '\\', '=', '`']);
+  assert.match(UNREADABLE_KEY_ERROR, /chuyển bộ gõ sang tiếng Anh/);
 }
 
 // 5. Ctrl/Alt combos remain valid (e.g. Alt+W, Ctrl+Enter); duplicates are still rejected.
@@ -169,7 +186,14 @@ function memoryStorage(initial = {}) {
   assert.equal(matchWordShortcut({ key: 'ArrowUp', code: 'ArrowUp' }, custom), null);
   assert.equal(matchWordShortcut({ code: 'Digit1', key: '1', repeat: true }, custom), null);
   assert.equal(matchWordShortcut({ code: 'Digit1', key: '1', isComposing: true }, custom), null);
-  assert.equal(matchWordShortcut({ code: 'Digit1', key: 'Process' }, custom), null);
+  // Input method on but not composing: digits/Enter/arrows still match by code; letters/others never do.
+  assert.equal(matchWordShortcut({ code: 'Digit1', key: 'Process' }, custom), 'star0');
+  assert.equal(matchWordShortcut({ code: 'Enter', key: 'Process' }, custom), 'replay');
+  assert.equal(matchWordShortcut({ code: 'ArrowDown', key: 'Process' }, custom), 'next');
+  assert.equal(matchWordShortcut({ code: 'Slash', key: 'Process' }, custom), null, 'Process only for digits/Enter/arrows');
+  assert.equal(matchWordShortcut({ code: 'KeyW', key: 'Process', altKey: true }, custom), null);
+  assert.equal(matchWordShortcut({ code: 'Enter', key: 'Process', isComposing: true }, custom), null, 'Enter while composing an accent');
+  assert.equal(matchWordShortcut({ code: 'ArrowDown', key: 'ArrowDown', isComposing: true }, custom), null);
   assert.equal(matchWordShortcut({ code: 'Digit1', key: '1', metaKey: true }, custom), null);
 }
 

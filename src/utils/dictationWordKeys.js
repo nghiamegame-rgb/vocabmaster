@@ -49,11 +49,17 @@ const CODE_TO_PUNCTUATION = {
 const ALLOWED_PUNCTUATION = new Set(Object.values(CODE_TO_PUNCTUATION));
 
 /** Plain (no-modifier) keys allowed as shortcuts: never letters or characters that appear in English words. */
-export const ALLOWED_PLAIN_KEYS = new Set([
+export const PLAIN_KEY_CHOICES = Object.freeze([
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
   'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  '/', '\\', ';', '[', ']', '=', '`',
+  '/', ';', '[', ']', '\\', '=', '`',
 ]);
+export const ALLOWED_PLAIN_KEYS = new Set(PLAIN_KEY_CHOICES);
+
+/** Keys read from `event.code` when an input method (Vietnamese Telex/VNI…) reports key "Process". */
+const PROCESS_CODES = new Set(['Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+/** Under an input method, only these codes may run a shortcut (never letters: they are being typed). */
+const PROCESS_SHORTCUT_CODE_RE = /^(Digit[0-9]|Enter|Arrow(Up|Down|Left|Right))$/;
 
 const KEY_DISPLAY = {
   ArrowUp: '↑',
@@ -119,6 +125,7 @@ function extractMainKeyFromEvent(event) {
   if (key === 'Enter' || key === 'Escape' || key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
     return key;
   }
+  if (key === 'Process' && PROCESS_CODES.has(code)) return code;
 
   const letterMatch = /^Key([A-Z])$/.exec(code);
   if (letterMatch) return letterMatch[1];
@@ -146,10 +153,11 @@ function extractMainKeyFromEvent(event) {
 /**
  * Convert a KeyboardEvent into a canonical combo string like "Enter", "1", "ArrowUp", "Alt+W",
  * "Ctrl+Enter", or "H" / "Shift+1" (so validation can explain why disallowed keys are rejected).
- * Returns null when composing (IME / Process), using Meta, modifier-only, or unrecognized key.
+ * Input-method events (key "Process", isComposing) are read from `event.code` when possible.
+ * Returns null when using Meta, modifier-only, or the key cannot be read.
  */
 export function normalizeEventToCombo(event) {
-  if (!event || event.isComposing || event.key === 'Process' || event.metaKey || isModifierOnlyEvent(event)) return null;
+  if (!event || event.metaKey || isModifierOnlyEvent(event)) return null;
   const mainKey = extractMainKeyFromEvent(event);
   if (!mainKey) return null;
   const parts = [];
@@ -220,6 +228,10 @@ export function isForbiddenBrowserCombo(combo) {
   return FORBIDDEN_BROWSER_COMBOS.has(canonical);
 }
 
+const TRY_INSTEAD = 'Hãy chọn số, mũi tên hoặc Enter, hoặc bấm vào một phím bên dưới.';
+/** Shown when an input method hides which key was pressed. */
+export const UNREADABLE_KEY_ERROR = 'Không đọc được phím này. Hãy chuyển bộ gõ sang tiếng Anh hoặc bấm vào một phím bên dưới.';
+
 /** Check whether a canonical combo is structurally allowed (disregarding duplicate conflicts). */
 function checkComboEligibility(combo) {
   if (isForbiddenBrowserCombo(combo)) {
@@ -236,21 +248,21 @@ function checkComboEligibility(combo) {
     return {
       ok: false,
       reason: 'plain_letter',
-      error: 'Phím chữ sẽ bị gõ vào ô — hãy chọn số, mũi tên, Enter hoặc / ;',
+      error: `Chữ cái sẽ bị gõ vào ô. ${TRY_INSTEAD}`,
     };
   }
   if (shift) {
     return {
       ok: false,
       reason: 'plain_disallowed',
-      error: 'Phím đơn không đi kèm Shift — hãy chọn số, mũi tên, Enter, / ; hoặc thêm Ctrl/Alt',
+      error: `Không cần giữ Shift. ${TRY_INSTEAD}`,
     };
   }
   if (!ALLOWED_PLAIN_KEYS.has(mainKey)) {
     return {
       ok: false,
       reason: 'plain_disallowed',
-      error: 'Phím này không dùng làm phím đơn — hãy chọn số, mũi tên, Enter hoặc / ;',
+      error: `Phím ${mainKey === 'Space' ? 'cách' : 'này'} không dùng làm phím tắt được. ${TRY_INSTEAD}`,
     };
   }
   return { ok: true, combo };
@@ -285,7 +297,7 @@ export function validateWordShortcut(rawCombo, actionId, bindings = DEFAULT_WORD
         ok: false,
         reason: 'duplicate',
         conflictWith: action.id,
-        error: `Trùng với chức năng "${ACTION_LABELS[action.id]}"`,
+        error: `Trùng với chức năng "${ACTION_LABELS[action.id]}". Hãy chọn phím khác.`,
       };
     }
   }
@@ -294,7 +306,10 @@ export function validateWordShortcut(rawCombo, actionId, bindings = DEFAULT_WORD
 
 /** Find which action id matches a KeyboardEvent under the given `bindings`, or null. */
 export function matchWordShortcut(event, bindings = DEFAULT_WORD_KEYS) {
-  if (!event || event.isComposing || event.key === 'Process' || event.repeat || event.metaKey) return null;
+  // Mid-composition keys (Enter/arrows choosing accents) never run shortcuts; an input-method
+  // "Process" key outside composition still does, read from its code, but only digits/Enter/arrows.
+  if (!event || event.isComposing || event.repeat || event.metaKey) return null;
+  if (event.key === 'Process' && !PROCESS_SHORTCUT_CODE_RE.test(event.code || '')) return null;
   const combo = normalizeEventToCombo(event);
   if (!combo) return null;
   for (const action of WORD_SHORTCUT_ACTIONS) {
