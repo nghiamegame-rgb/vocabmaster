@@ -480,23 +480,14 @@ body {
   animation: vmSheen 2.4s var(--ease-out-smooth) infinite;
 }
 
-/* Flashcard 3D flip */
-.perspective-1000 {
-  perspective: 1100px;
+/* Ghép cặp: wrong-pair shake (motion only; the reduced-motion block below disables it) */
+@keyframes matchShake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
 }
-.preserve-3d {
-  transform-style: preserve-3d;
-}
-.backface-hidden {
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
-}
-.rotate-y-180 {
-  transform: rotateY(180deg);
-}
-.vm-flip-inner {
-  transition: transform 280ms var(--ease-out-smooth);
-  will-change: transform;
+@media (prefers-reduced-motion: no-preference) {
+  .match-shake { animation: matchShake 320ms ease-in-out both; }
 }
 
 /* Respect user reduced-motion preference */

@@ -1,6 +1,6 @@
 import {
   BookOpen, CheckCircle, HelpCircle, TrendingUp, Star, Volume2,
-  Layers, Brain, Headphones, BookOpenCheck, PenLine, MapPin, ArrowRight,
+  Puzzle, Brain, Headphones, BookOpenCheck, PenLine, MapPin, ArrowRight,
 } from 'lucide-react';
 import { CompassBadge, EmptyTrailScene, JourneyMapSvg } from './storybook/StorybookArt';
 
@@ -44,7 +44,7 @@ const LEVEL_META = [
 
 const REGION_LINKS = [
   { tab: 'vocabulary', region: 'Làng từ vựng',       name: 'Vocabulary', Icon: BookOpen,      badge: 'bg-[#fae3d7] text-[#a83b1c]' },
-  { tab: 'flashcard',  region: 'Trạm thẻ',           name: 'Flashcard',  Icon: Layers,        badge: 'bg-[#f8ecd0] text-[#7d5608]' },
+  { tab: 'match',      region: 'Sân ghép cặp',       name: 'Ghép cặp',   Icon: Puzzle,        badge: 'bg-[#f8ecd0] text-[#7d5608]' },
   { tab: 'quiz',       region: 'Thử thách',          name: 'Smart Quiz', Icon: Brain,         badge: 'bg-[#dceef6] text-[#1f5d7a]' },
   { tab: 'listening',  region: 'Đài nghe hải đăng',  name: 'Listening',  Icon: Headphones,    badge: 'bg-[#d9f0ef] text-[#175151]' },
   { tab: 'grammar',    region: 'Tháp cấu trúc',      name: 'Grammar',    Icon: BookOpenCheck, badge: 'bg-[#ede1f2] text-[#5e386e]' },

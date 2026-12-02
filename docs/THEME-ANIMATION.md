@@ -33,7 +33,7 @@ Toàn bộ animation dùng **CSS thuần**, chỉ animate `transform` và `opaci
 | **Navbar & Toast** | Thanh điều hướng kính mờ `backdrop-blur-xl`; nút tab & nút Sync phản hồi hover/active (`vm-btn`); badge trạng thái lưu `vm-scale-in`; toast đồng bộ trượt xuống từ trên (`vm-toast-enter`, 220 ms); biểu tượng đang đồng bộ nhịp nhẹ (`vm-pulse-soft`) |
 | **Dashboard** | Thẻ chỉ số và thanh cấp độ `MasteryBar` nổi nhẹ khi rê chuột (`vm-card-interactive`); thanh tiến độ lộ diện bằng `scaleX` + vệt sáng lướt GPU (`::after`), không animate `width` |
 | **Vocabulary** | Thẻ từ vựng `WordCard` nổi nhẹ khi hover, nút Speak/Sửa/Xóa/Sao và bộ lọc pill có phản hồi nhấn (`vm-btn`); menu đổi cấp hàng loạt mở mượt (`vm-scale-in`) |
-| **Flashcard** | Lật thẻ 3D mượt hơn (`vm-flip-inner`, 280 ms), chữ "Click to flip" nhịp nhẹ (`vm-pulse-soft`), màn hình hoàn thành phiên `vm-scale-in` |
+| **Ghép cặp** (thay Flashcard) | Ô sai rung ngắn (`match-shake`, tắt khi `prefers-reduced-motion`), ô đúng mờ dần; màn kết quả `vm-scale-in`. Không còn lật 3D (`vm-flip-inner` đã xóa) |
 | **ListeningReview** | Thẻ ảnh phản hồi hover/chọn và hiệu ứng đúng/sai (`vm-scale-in`); thay `animate-pulse` tải ảnh bằng skeleton sáng lướt GPU (`vm-skeleton`) |
 | **Smart Quiz** | Các thẻ cấu hình, nút chọn đáp án A/B/C/D, thanh tiến độ và màn tổng kết `QuizResults` dùng hiệu ứng đồng bộ (`vm-btn`, `vm-scale-in`, `progress-fill`) |
 | **Grammar & tab con** | Tab con, bộ cấu hình, nút thao tác, thẻ thống kê và thẻ Structures có hiệu ứng hover/active nhất quán. **Riêng các khung chứa câu có gạch chân/ghi chú chỉ đổi màu nền/viền, không dùng `transform`/`animation`** để không làm lệch đo tọa độ DOM |
@@ -44,7 +44,7 @@ Toàn bộ animation dùng **CSS thuần**, chỉ animate `transform` và `opaci
 
 **20 file mã nguồn đã sửa:**
 - CSS & khung ứng dụng: `src/index.css`, `src/App.jsx`, `src/components/ErrorBoundary.jsx`
-- Màn hình chính: `src/components/Navbar.jsx`, `src/components/Dashboard.jsx`, `src/components/Vocabulary.jsx`, `src/components/Flashcard.jsx`, `src/components/WordInitialTile.jsx`, `src/components/ListeningReview.jsx`, `src/components/Quiz.jsx`, `src/components/Grammar.jsx`
+- Màn hình chính: `src/components/Navbar.jsx`, `src/components/Dashboard.jsx`, `src/components/Vocabulary.jsx`, `src/components/MatchGame.jsx`, `src/components/WordInitialTile.jsx`, `src/components/ListeningReview.jsx`, `src/components/Quiz.jsx`, `src/components/Grammar.jsx`
 - Tab con Grammar: `src/components/grammar/GrammarPractice.jsx`, `src/components/grammar/GrammarQuiz.jsx`, `src/components/grammar/GrammarAnalysis.jsx`, `src/components/grammar/GrammarReview.jsx`, `src/components/grammar/GrammarSaved.jsx`, `src/components/grammar/GrammarStats.jsx`, `src/components/grammar/GrammarStructures.jsx`, `src/components/grammar/GrammarCloudSettings.jsx`, `src/components/grammar/GrammarExportPanel.jsx`
 
 **Giữ nguyên 100% (không chỉnh sửa):**

@@ -23,7 +23,7 @@
 import assert from 'node:assert/strict';
 import { shuffle, pickNextWord, buildListeningRound } from '../src/utils/wordSelection.js';
 
-// ─── advanceRecent (inlined — matches Flashcard.jsx) ────────────────────────
+// ─── advanceRecent (test-local helper; the old Flashcard that used it was removed) ───
 function advanceRecent(recentArr, newId, maxSize) {
   const next = [...recentArr, newId];
   return next.length > maxSize ? next.slice(next.length - maxSize) : next;

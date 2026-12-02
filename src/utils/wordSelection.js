@@ -1,5 +1,5 @@
 /**
- * wordSelection.js — Shared word-selection helpers for Flashcard and Listening.
+ * wordSelection.js — Shared word-selection helpers (shuffle for Listening / Smart Quiz / Ghép cặp; pickNextWord for Listening).
  *
  * These pure functions contain no React dependencies and can be tested with
  * plain Node. Listening previously defined shuffle + pickDueWord inline;

@@ -1,9 +1,9 @@
-import { LayoutDashboard, BookOpen, Brain, Headphones, RefreshCw, Layers, BookOpenCheck, CloudOff, CloudUpload, PenLine } from 'lucide-react';
+import { LayoutDashboard, BookOpen, Brain, Headphones, RefreshCw, Puzzle, BookOpenCheck, CloudOff, CloudUpload, PenLine } from 'lucide-react';
 
 const tabs = [
   { id: 'dashboard',  label: 'Dashboard',  Icon: LayoutDashboard },
   { id: 'vocabulary', label: 'Vocabulary', Icon: BookOpen },
-  { id: 'flashcard',  label: 'Flashcard',  Icon: Layers },
+  { id: 'match',      label: 'Ghép cặp',   Icon: Puzzle },
   { id: 'quiz',       label: 'Smart Quiz', Icon: Brain },
   { id: 'listening',  label: 'Listening',  Icon: Headphones },
   { id: 'grammar',    label: 'Grammar',    Icon: BookOpenCheck },

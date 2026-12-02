@@ -1,5 +1,5 @@
 // Browser regression test for Vocabulary difficult-word star (⭐) across Vocabulary,
-// Flashcard, Listening, and Smart Quiz in disposable Edge contexts with zero external network.
+// Ghép cặp, Listening, and Smart Quiz in disposable Edge contexts with zero external network.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -148,33 +148,41 @@ try {
   assert.equal(await page.locator(`#star-${persevereId}`).getAttribute('aria-pressed'), 'true');
   // Now 5 starred words: w1 (L1 Word), w2 (L1 Word), w3 (L2 Word), w5 (L1 Phrase), persevere (L1 Word)
 
-  // ── 2. Flashcard Star Filter & Intersection ──────────────────────────────
-  await page.locator('#nav-tab-flashcard').click();
-  await page.locator('#flashcard-hard-toggle').waitFor();
-  assert.equal(await page.locator('#flashcard-hard-toggle').getAttribute('aria-pressed'), 'false');
-  assert.match(await page.locator('#flashcard-hard-toggle').textContent(), /\(5\)/);
+  // ── 2. Ghép cặp Star Filter & Intersection ───────────────────────────────
+  await page.locator('#nav-tab-match').click();
+  await page.locator('#match-hard-toggle').waitFor();
+  assert.equal(await page.locator('#match-hard-toggle').getAttribute('aria-pressed'), 'false');
+  assert.match(await page.locator('#match-hard-toggle').textContent(), /(5)/);
 
-  await page.locator('#flashcard-hard-toggle').click();
-  assert.equal(await page.locator('#flashcard-hard-toggle').getAttribute('aria-pressed'), 'true');
-  await page.getByText('(5 in pool)').waitFor();
+  await page.locator('#match-hard-toggle').click();
+  assert.equal(await page.locator('#match-hard-toggle').getAttribute('aria-pressed'), 'true');
+  await page.getByText('5 từ khớp bộ lọc').waitFor();
 
-  // Intersect Flashcard: L1 + Word + Chỉ từ khó ⭐ => 3 words (w1, w2, w7)
-  await page.locator('#flashcard-level-1').click();
-  await page.locator('#flashcard-type-word').click();
-  await page.getByText('(3 in pool)').waitFor();
+  // Intersect: L1 + Word + Chỉ từ khó ⭐ => 3 words (w1, w2, w7)
+  await page.locator('#match-level-1').click();
+  await page.locator('#match-type-word').click();
+  await page.getByText('3 từ khớp bộ lọc').waitFor();
 
-  // Flip and grade current card as Remembered -> star must remain intact
-  await page.locator('.flashcard-container').click();
-  await page.getByRole('button', { name: 'Remembered' }).click();
-  await page.waitForTimeout(300);
+  // Play a 3-pair game (all 3 starred words are used) and match everything correctly -> stars intact
+  await page.locator('#match-pairs-4').click();
+  await page.locator('#match-start').click();
+  await page.locator('#match-left').waitFor();
+  for (let i = 0; i < 3; i++) {
+    const pair = await page.locator('[id^="match-card-L-"]:not([disabled])').first().getAttribute('data-pair');
+    await page.locator(`#match-card-L-${pair}`).click();
+    await page.locator(`#match-card-R-${pair}`).click();
+  }
+  await page.locator('#match-setup').waitFor();
   const starredStill5 = await page.evaluate(() => JSON.parse(localStorage.getItem('vocabmaster_words')).filter(w => w.hardMarked).length);
   assert.equal(starredStill5, 5);
+  await page.locator('#match-setup').click();
 
-  // Intersect Flashcard: L3 + Chỉ từ khó ⭐ => 0 words -> empty state, no fallback to unstarred w6
-  await page.locator('#flashcard-level-3').click();
-  await page.getByText('Không có từ khó ⭐ nào khớp bộ lọc này').waitFor();
-  await page.locator('#flashcard-level-all').click();
-  await page.locator('#flashcard-type-all').click();
+  // Intersect: L3 + Chỉ từ khó ⭐ => 0 words -> empty state, no fallback to unstarred w6
+  await page.locator('#match-level-3').click();
+  await page.locator('#match-empty').waitFor();
+  assert.equal(await page.locator('#match-start').isDisabled(), true);
+  await page.locator('#match-level-all').click();
+  await page.locator('#match-type-all').click();
 
   // ── 3. Listening Star Filter & Intersection ──────────────────────────────
   await page.locator('#nav-tab-listening').click();
@@ -256,7 +264,7 @@ try {
   // ── 5. Responsive Viewport Check (1280px, 375px, 320px) ──────────────────
   for (const width of [1280, 375, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    for (const tab of ['#nav-tab-vocabulary', '#nav-tab-flashcard', '#nav-tab-listening', '#nav-tab-quiz']) {
+    for (const tab of ['#nav-tab-vocabulary', '#nav-tab-match', '#nav-tab-listening', '#nav-tab-quiz']) {
       await page.locator(tab).click();
       const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       assert.equal(noOverflow, true, `Horizontal overflow on ${tab} at width ${width}px`);
@@ -264,7 +272,7 @@ try {
   }
 
   assert.deepEqual(errors, []);
-  console.log('PASS: Vocabulary difficult-word star (⭐) across Vocabulary, Flashcard, Listening, Smart Quiz, export/import, and 1280/375/320px viewports.');
+  console.log('PASS: Vocabulary difficult-word star (⭐) across Vocabulary, Ghép cặp, Listening, Smart Quiz, export/import, and 1280/375/320px viewports.');
   await context.close();
 } finally {
   await browser?.close();

@@ -4,7 +4,7 @@ import Dashboard       from './components/Dashboard';
 import Vocabulary      from './components/Vocabulary';
 import Quiz            from './components/Quiz';
 import ListeningReview from './components/ListeningReview';
-import Flashcard       from './components/Flashcard';
+import MatchGame       from './components/MatchGame';
 import Grammar         from './components/Grammar';
 import { useVocabStore } from './hooks/useVocabStore';
 import { useStructuresStore } from './hooks/useStructuresStore';
@@ -88,8 +88,8 @@ export default function App() {
             setVocabFilter={setVocabFilter}
           />
         )}
-        {activeTab === 'flashcard' && (
-          <Flashcard
+        {activeTab === 'match' && (
+          <MatchGame
             words={words}
             updateWordLevel={updateWordLevel}
           />

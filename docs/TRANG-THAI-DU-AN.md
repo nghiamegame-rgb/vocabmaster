@@ -20,6 +20,8 @@
 - **Dictation đã được cài đặt đồng bộ Google Sheet thật (25/11 tối)** theo `docs/DICTATION-SETUP.md`: Sheet "VocabMaster - Dictation", Apps Script "VocabMaster - Dictation Backend" (Web app, deployment "Dictation v1"), Script Property `DICTATION_SYNC_SECRET`, 2 biến Vercel `DICTATION_APPS_SCRIPT_URL` + `DICTATION_SYNC_SECRET` (Production, loại Secret). Production hiện dòng "Đã đồng bộ với Google Sheet." và Sheet đã nhận bản ghi thật. Chi tiết và bằng chứng: mục 18. **Secret và URL Web app không ghi trong tài liệu.**
 - **Gợi ý bắt đầu ngày mai:** xem mục 15. Chưa có việc nào được người dùng giao sẵn.
 
+- **Flashcard đã bị xóa, thay bằng game "Ghép cặp" (tab `match`)** — chưa commit (xem AGENTS.md và PROJECT_CONTEXT). Các mục lịch sử bên dưới còn nhắc Flashcard là ảnh chụp thời điểm cũ.
+
 ## 2. Trạng thái git và triển khai
 
 **Hiện tại (đọc từ `.git/logs/HEAD` và trang Vercel, 26/11 ~01:45):** `main` = `origin/main` = `652765f`, nhánh đang đứng là `main`. Chuỗi trên `main` hôm 25/11: `f4e19dd` → `98b5ba3` (FF `feat/dictation`, 20:50: commit `054b013`, `18bd71c`, `743efbc`, `6c5b7c0`, `98b5ba3`) → `d549392` (FF `feat/voice-picker`: `2ba7806`, `d549392`) → `ab94f57` (**merge commit** `feat/export-sentences-only`: `173b6a5`, `b656550`; 21:39) → `652765f` (FF `feat/dictation-word-listening`, ~22:18: `ac2a019`, `652765f`). Cả bốn nhánh Dictation đã vào `main`, có thể xóa (không bắt buộc).

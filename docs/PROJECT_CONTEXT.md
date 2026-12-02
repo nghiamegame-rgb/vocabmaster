@@ -28,7 +28,7 @@ VocabMaster hỗ trợ người học tiếng Anh dùng tiếng Việt tự xây
 | Phần | Trạng thái xác minh trong mã | Nơi tra cứu |
 | --- | --- | --- |
 | Grammar luyện mới | Câu hoàn chỉnh, phân tích ngữ pháp/đọc hiểu tiếng Việt; chọn mức B1 / B1+ (mặc định) / B1–B2 (70/30) | `Grammar.jsx` → `GrammarPractice`; `grammarPrompt.js::buildGrammarPrompt` |
-| Vocabulary, Flashcard, Listening | Công cụ từ vựng dùng chung, có thể học từ VSTEP do người dùng nhập; không thấy bộ từ VSTEP tích hợp | `Vocabulary`, `Flashcard`, `ListeningReview` |
+| Vocabulary, Ghép cặp, Listening | Công cụ từ vựng dùng chung, có thể học từ VSTEP do người dùng nhập; không thấy bộ từ VSTEP tích hợp | `Vocabulary`, `MatchGame`, `ListeningReview` |
 | Smart Quiz tiếng Việt → Anh | Bối cảnh VSTEP B1–B2 (không vượt B2) | `Quiz.jsx::buildPrompt`, nhánh `vn` |
 | Smart Quiz tiếng Anh | Câu tiếng Anh điền chỗ trống mức VSTEP B1–B2 | `Quiz.jsx::buildPrompt`, nhánh `vstep` |
 | Smart Quiz Grammar Structures | Câu VSTEP B1–B2 theo mẫu đã lưu, liên kết bằng ID | `structureQuiz.js::buildStructurePrompt` |
@@ -50,7 +50,7 @@ src/
     Navbar.jsx                   # 6 tab; nút Sync chỉ dành Vocabulary
     Dashboard.jsx                # số từ, L5, Quiz accuracy, phân bố L1–L5
     Vocabulary.jsx               # CRUD, lọc/tìm, chọn hàng loạt, JSON, phân trang
-    Flashcard.jsx                # thẻ hai chiều và tự đánh giá
+    MatchGame.jsx                # game Ghép cặp (setup/chơi/kết quả); phần con ở match/
     ListeningReview.jsx          # nghe → chọn ảnh hoặc gõ từ
     Quiz.jsx                     # cấu hình → prompt → JSON → game → kết quả
     Grammar.jsx                  # subTab, phiên câu, batch prompt, store Grammar
@@ -93,9 +93,9 @@ Bố cục từ mã: nền slate tối, thanh nav cố định phía trên, nộ
 - `Vocabulary`: thêm tiếng Anh, nghĩa Việt, annotation, URL ảnh, loại Word/Phrase/Family/Preposition; đánh dấu/bỏ đánh dấu sao từ khó (`hardMarked`, nút `#star-<id>`), sửa/xóa từng thẻ, phát âm, tìm theo tiếng Anh/nghĩa/annotation, lọc loại, cấp và `Khó ⭐` (`#filter-hard-only`) theo phép giao chặt. Phân trang 24 mục. Chọn tất cả áp dụng toàn bộ tập đang lọc, không chỉ trang hiện tại; đổi cấp hàng loạt reset streak nhưng giữ nguyên dấu sao (`Vocabulary::toggleSelectAll`, `handleBulkChangeLevel`; `useVocabStore::bulkUpdateLevel/toggleWordHard`).
 - JSON: xuất toàn bộ `words` (kèm `hardMarked`); nhập thêm từ chưa có theo tiếng Anh, không thay cả kho. Import UI đi qua `addWord` (giữ `hardMarked`, sinh UUID mới).
 
-### Flashcard và Listening
+### Ghép cặp và Listening
 
-- `Flashcard`: chọn Anh → Việt hoặc Việt → Anh, lọc cấp/loại và `Chỉ từ khó ⭐` (`#flashcard-hard-toggle`, giao chặt), lật thẻ rồi đánh dấu nhớ/cần ôn; mỗi đánh giá cập nhật Vocabulary nhưng giữ nguyên `hardMarked`. Ưu tiên cấp thấp rồi streak thấp, né tối đa 8 ID gần nhất nếu có thể. Không chọn trực tiếp bằng ngày đến hạn (`Flashcard::advanceToNext/handleNext`; `wordSelection.js::pickNextWord`).
+- `MatchGame` (tab `match`, thay Flashcard đã xóa): setup lọc cấp/loại/`Chỉ từ khó ⭐` (`#match-hard-toggle`, giao chặt), kiểu "Nối nhanh" (tính cấp độ: mỗi từ ghi một lần khi ghép xong, đúng ngay lần đầu → `updateWordLevel(english, true)`, từng nối nhầm → `false`; tắt được bằng "Tính vào cấp độ") hoặc "Lật thẻ" (giải trí, không đổi cấp độ); loại cặp Từ↔Nghĩa / Nghe↔Nghĩa / Hình↔Từ (cần ≥ 2 từ có ảnh) / Trộn; 4/6/8 cặp; sao, điểm, kỷ lục theo kiểu+số cặp (`vocabmaster_match_records`), lựa chọn nhớ ở `vocabmaster_match_prefs`. Ván giữ bản chụp từ (`buildRound`), không bị xáo khi `words` đổi. Không đổi `hardMarked`. Logic: `src/utils/matchGame.js`.
 - `ListeningReview`: cần ít nhất 4 từ trong tập lọc (giao chặt giữa Level, Type, `Chỉ từ khó ⭐` `#lr-hard-toggle` và `Due for Review` `#lr-due-toggle`, không tự lùi về tập rộng hơn khi `< 4` từ khớp), tự phát âm từ mục tiêu, chọn một trong 4 thẻ ảnh hoặc gõ đúng từ; có nghe lại, gợi ý và bật/tắt nghĩa, bỏ qua. Gõ khớp sau trim/lowercase tự chấm đúng; chọn sai làm giảm cấp từ mục tiêu ngay. Nút tiếp/bỏ qua hoặc đổi bộ lọc giữa chừng không chấm câu đang dở. Điểm phiên ở component, không cộng `stats` Dashboard (`handleTypingChange`, `handleCardClick`, `handleNext`, `filteredPool`).
 - Audio: `audio.js::playAudio` ưu tiên giọng Web Speech en-US/en-GB, rate 0.9; dự phòng Google TTS. `ListeningReview` và `QuizGame` dùng ảnh theo `imageUrl`; từ không có ảnh hiện khung chữ cái đầu (`WordInitialTile`), không gọi dịch vụ ảnh bên ngoài. Khả năng phát âm/tải ảnh thật chưa xác minh.
 
@@ -221,7 +221,9 @@ Scripts thực tế (`package.json`): `npm run dev`, `npm run build`, `npm run l
 | --- | --- |
 | `node test/annotation.test.js` | annotation/migration; sao chép logic, không bảo đảm luôn khớp source |
 | `node test/vocab-sync.test.js` | merge/verify-count Vocabulary; sao chép logic |
-| `node test/word-selection.test.js` | chọn từ Flashcard/Listening |
+| `node test/word-selection.test.js` | chọn từ Listening (`pickNextWord`, `buildListeningRound`) |
+| `node test/match-game.test.js` | logic thuần Ghép cặp: chọn từ, điểm, sao, kỷ lục, quy tắc ghi cấp độ |
+| `node test/match-game-browser.test.js` | App/Edge: chơi Nối nhanh (1 lần sai) và Lật thẻ, ghi cấp độ, chơi lại từ sai, bố cục 375/320 px |
 | `node test/vocabulary-render.test.js` | SSR component thật, phân trang/bộ lọc; không UI tương tác |
 | `node test/grammar-sync.test.js` | CAS/merge/sao qua mô phỏng; không backend live |
 | `node test/grammar-auto-sync.test.js` | hook/cloud/proxy qua harness, startup/offline/conflict/response cũ |

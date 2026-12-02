@@ -23,7 +23,7 @@ const server = await createServer({
 
 try {
   const { default: Vocabulary } = await server.ssrLoadModule('/src/components/Vocabulary.jsx');
-  const { default: Flashcard } = await server.ssrLoadModule('/src/components/Flashcard.jsx');
+  const { default: MatchGame } = await server.ssrLoadModule('/src/components/MatchGame.jsx');
   const { default: ListeningReview } = await server.ssrLoadModule('/src/components/ListeningReview.jsx');
   const { default: Quiz } = await server.ssrLoadModule('/src/components/Quiz.jsx');
   const noop = () => {};
@@ -136,17 +136,17 @@ try {
     assert.ok(html.includes('Khó ⭐'));
   });
 
-  await test('Flashcard, ListeningReview, and Quiz render "Chỉ từ khó ⭐" practice filter toggles with accurate starred counts', () => {
+  await test('MatchGame, ListeningReview, and Quiz render "Chỉ từ khó ⭐" practice filter toggles with accurate starred counts', () => {
     const sample = [
       { ...words[0], id: 's1', hardMarked: true },
       { ...words[1], id: 's2', hardMarked: true },
       { ...words[2], id: 's3' },
       { ...words[3], id: 's4' },
     ];
-    const flashHtml = renderToStaticMarkup(createElement(Flashcard, { words: sample, updateWordLevel: noop }));
-    assert.ok(flashHtml.includes('id="flashcard-hard-toggle"'));
-    assert.ok(flashHtml.includes('Chỉ từ khó ⭐'));
-    assert.ok(flashHtml.includes('(2)'));
+    const matchHtml = renderToStaticMarkup(createElement(MatchGame, { words: sample, updateWordLevel: noop }));
+    assert.ok(matchHtml.includes('id="match-hard-toggle"'));
+    assert.ok(matchHtml.includes('Chỉ từ khó ⭐'));
+    assert.ok(matchHtml.includes('(2)'));
 
     const lrHtml = renderToStaticMarkup(createElement(ListeningReview, { words: sample, updateWordLevel: noop }));
     assert.ok(lrHtml.includes('id="lr-hard-toggle"'));

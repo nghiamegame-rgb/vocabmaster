@@ -22,7 +22,7 @@ try {
 
   await test('every tab button has an aria-label equal to its label', () => {
     const html = renderToStaticMarkup(createElement(Navbar, { activeTab: 'dashboard', setActiveTab() {}, syncStatus: 'idle', onSync() {} }));
-    for (const [id, label] of [['dashboard', 'Dashboard'], ['vocabulary', 'Vocabulary'], ['flashcard', 'Flashcard'], ['quiz', 'Smart Quiz'], ['listening', 'Listening'], ['grammar', 'Grammar']]) {
+    for (const [id, label] of [['dashboard', 'Dashboard'], ['vocabulary', 'Vocabulary'], ['match', 'Ghép cặp'], ['quiz', 'Smart Quiz'], ['listening', 'Listening'], ['grammar', 'Grammar']]) {
       const button = html.match(new RegExp(`<button[^>]*id="nav-tab-${id}"[^>]*>`))?.[0];
       assert.ok(button, id);
       assert.match(button, new RegExp(`aria-label="${label}"`));
