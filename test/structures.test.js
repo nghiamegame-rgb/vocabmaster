@@ -203,7 +203,7 @@ test('weighted selection is unique, prioritizes weak/due; prompt and JSON use ex
 
 test('actual client rejects old backend/opaque ACK and proxy forwards Structures scope and payload', async () => {
   const responses = [], requests = [];
-  const context = vm.createContext({ ...merge, fetch: async (url, init) => { requests.push({ url, init }); return responses.shift(); } });
+  const context = vm.createContext({ ...merge, queueGrammarRequest: run => run(), fetch: async (url, init) => { requests.push({ url, init }); return responses.shift(); } });
   const client = load(context, '../src/utils/structureCloud.js', ['fetchStructuresFromCloud', 'pushStructuresToCloud']);
   responses.push({ ok: true, json: async () => ({ ok: true, savedQuestions: [], revision: 0 }) });
   assert.equal(await client.fetchStructuresFromCloud('/sync'), null);

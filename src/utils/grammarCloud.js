@@ -14,6 +14,23 @@
 import { getGrammarCloudUrl } from './grammarStorage';
 import { validateQuestion, validateStructure } from './grammarSyncMerge';
 
+// Longer than the proxy's 25 s upstream timeout, so a stalled connection cannot
+// hold the queue below forever.
+const REQUEST_TIMEOUT_MS = 40000;
+const timeoutSignal = () => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(REQUEST_TIMEOUT_MS) : undefined);
+
+// Grammar and Structures share one Apps Script whose every request holds one
+// ScriptLock: parallel calls from this tab only wait for it or fail "busy".
+// Run them one at a time; a failed request does not block the next one.
+// `run` receives the AbortSignal that bounds the request.
+let requestQueue = Promise.resolve();
+export function queueGrammarRequest(run) {
+  const start = () => run(timeoutSignal());
+  const result = requestQueue.then(start, start);
+  requestQueue = result.catch(() => {});
+  return result;
+}
+
 /** True when a grammar sync URL has been configured. */
 export function isGrammarCloudConfigured() {
   const url = getGrammarCloudUrl();
@@ -52,12 +69,13 @@ export async function pushGrammarToCloud({
   try {
     // Send as text/plain to avoid preflight OPTIONS when calling Apps Script directly,
     // while remaining fully compatible with the Vercel proxy.
-    const res = await fetch(url, {
+    const res = await queueGrammarRequest(signal => fetch(url, {
       method:   'POST',
       headers:  { 'Content-Type': 'text/plain;charset=utf-8' },
       body:     JSON.stringify(payload),
       redirect: 'follow',
-    });
+      signal,
+    }));
 
     let json;
     try {
@@ -66,7 +84,7 @@ export async function pushGrammarToCloud({
       return {
         ok:      false,
         error:   'invalid_response',
-        message: 'Could not parse JSON response from server.',
+        message: `Could not parse JSON response from server (HTTP ${res.status}).`,
       };
     }
 
@@ -111,28 +129,31 @@ export async function pushGrammarToCloud({
  *
  * @returns {Promise<{savedQuestions: object[], reviewProgress: object, structures: object[], hasStructures: boolean, serverRevision: number} | null>}
  */
-export async function fetchGrammarFromCloud(url = getGrammarCloudUrl()) {
+export async function fetchGrammarFromCloud(url = getGrammarCloudUrl(), report = () => {}) {
   if (!url.trim()) return null;
+  // Still returns null on failure; `report` receives the reason for the UI.
+  const fail = (error, message) => { report({ error, message }); return null; };
 
   try {
     const bustUrl = `${url}${url.includes('?') ? '&' : '?'}_cb=${Date.now()}`;
-    const res = await fetch(bustUrl, {
+    const res = await queueGrammarRequest(signal => fetch(bustUrl, {
       method:   'GET',
       redirect: 'follow',
-    });
+      signal,
+    }));
 
-    if (!res.ok) return null;
-
-    const json = await res.json();
+    let json;
+    try { json = await res.json(); } catch { return fail('invalid_response', `HTTP ${res.status}`); }
+    if (!res.ok) return fail(json?.error || 'http_error', json?.message || `HTTP ${res.status}`);
     if (!json || json.ok !== true || !Array.isArray(json.savedQuestions)
         || !Number.isInteger(json.revision) || json.revision < 0
         || json.savedQuestions.some(q => validateQuestion(q))
         || !json.reviewProgress || typeof json.reviewProgress !== 'object'
         || Array.isArray(json.reviewProgress)) {
-      return null;
+      return fail(json?.error || 'invalid_snapshot', json?.message || 'Cloud data failed validation.');
     }
     const hasStructures = Array.isArray(json.structures);
-    if (hasStructures && json.structures.some(item => validateStructure(item))) return null;
+    if (hasStructures && json.structures.some(item => validateStructure(item))) return fail('invalid_snapshot', 'Invalid structures.');
 
     return {
       savedQuestions: json.savedQuestions,
@@ -141,7 +162,7 @@ export async function fetchGrammarFromCloud(url = getGrammarCloudUrl()) {
       hasStructures,
       serverRevision: Number(json.revision) || 0,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return fail('network', err?.message || 'Network request failed');
   }
 }

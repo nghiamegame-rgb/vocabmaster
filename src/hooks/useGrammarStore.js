@@ -15,6 +15,25 @@ import { editSentenceNote, moveSentenceNotes, readSentenceNotes, writeSentenceNo
 import { getGrammarSentence } from '../utils/grammarSentence';
 
 const PUSH_DEBOUNCE_MS = 2500;
+// Busy/slow/unreachable server: retried after these waits (GET before each resend).
+const RETRY_DELAYS_MS = [3000, 8000, 20000];
+const MAX_CONFLICT_RETRIES = 2;
+const TRANSIENT_ERRORS = new Set(['busy', 'proxy_failed', 'upstream_error', 'invalid_response', 'network']);
+const FRIENDLY_ERRORS = {
+  busy: 'Máy chủ Google đang bận xử lý yêu cầu khác',
+  proxy_failed: 'Máy chủ Google phản hồi quá chậm (quá 25 giây)',
+  upstream_error: 'Máy chủ Google trả lỗi',
+  invalid_response: 'Phản hồi không đọc được, có thể do hết thời gian chờ',
+  network: 'Mất kết nối mạng hoặc hết thời gian chờ',
+  conflict: 'Dữ liệu trên cloud vừa được sửa ở nơi khác',
+  unauthorized: 'Sai hoặc thiếu mã bí mật đồng bộ',
+  unconfigured: 'Máy chủ chưa cài đặt đồng bộ',
+  validation: 'Máy chủ từ chối dữ liệu',
+};
+const describeError = r => {
+  const detail = [r?.error || 'unknown', r?.message].filter(Boolean).join(': ');
+  return FRIENDLY_ERRORS[r?.error] ? `${FRIENDLY_ERRORS[r.error]} (${detail})` : detail;
+};
 
 export function useGrammarStore() {
   const [initialRead] = useState(() => getSavedQuestions({ withStatus: true }));
@@ -24,6 +43,8 @@ export function useGrammarStore() {
   const [underlines, setUnderlines] = useState(() => getAllUnderlines());
   const [sentenceNotes, setSentenceNotes] = useState(() => readSentenceNotes());
   const [syncStatus, setSyncStatus] = useState('syncing');
+  // Reason of the last failed sync ("code: message"), shown next to "Lỗi đồng bộ".
+  const [syncError, setSyncError] = useState('');
   const [hasPending, setHasPending] = useState(() => hasGrammarPending());
   const [endpoint, setEndpoint] = useState(() => getGrammarCloudUrl());
   const cloudConfigured = Boolean(endpoint);
@@ -119,12 +140,27 @@ export function useGrammarStore() {
     editsDuringSyncRef.current = [];
     setSyncStatus('syncing');
     let succeeded = false;
+    let reason = 'unknown';
+    let code = '';
+    const report = r => { code = r?.error || 'unknown'; reason = describeError(r); };
+    let waits = 0, conflicts = 0;
+    // Transient failure (server busy/slow, network): wait longer each time. The
+    // caller then GETs the latest revision before resending, because the earlier
+    // POST may have completed late on the server after the proxy gave up.
+    const retryLater = async () => {
+      if (!TRANSIENT_ERRORS.has(code) || waits >= RETRY_DELAYS_MS.length) return false;
+      setSyncError(reason); // shown as "Đang thử lại sau lỗi: …" while syncing
+      setSyncStatus('syncing');
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAYS_MS[waits++]));
+      return active();
+    };
     try {
-      // One conflict fetch/merge and one CAS retry, as before.
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // CAS conflicts and transient failures: GET + merge, then resend (bounded).
+      for (;;) {
         const version = changeVersionRef.current;
         const questions = savedQuestionsRef.current;
         if (questions.length === 0 && !emptyDeletionRef.current) {
+          setSyncError('empty_local: không gửi kho rỗng khi chưa xác nhận xóa');
           setSyncStatus('error');
           return;
         }
@@ -141,24 +177,32 @@ export function useGrammarStore() {
           // A newer local edit is not acknowledged by this response.
           markPending(changeVersionRef.current !== version);
           setSyncStatus(pendingRef.current ? 'syncing' : 'ok');
+          setSyncError('');
           succeeded = true;
           return;
         }
-        if (result.error !== 'conflict' || attempt === 1) break;
+        report(result);
+        if (result.error === 'conflict' ? ++conflicts > MAX_CONFLICT_RETRIES : !(await retryLater())) break;
+        if (!active()) return;
         setSyncStatus('conflict');
         readyRef.current = false;
-        const cloud = await fetchGrammarFromCloud(endpoint);
+        let cloud;
+        while (!(cloud = await fetchGrammarFromCloud(endpoint, report))) {
+          if (!active() || !(await retryLater())) break;
+        }
         if (!active()) return;
         if (!cloud) break;
         // Never adopt the cloud revision without its data being stored locally.
-        if (!mergeCloud(cloud)) break;
+        if (!mergeCloud(cloud)) { reason = 'local_storage: không lưu được dữ liệu trên máy'; break; }
         saveGrammarRevision(cloud.serverRevision);
         readyRef.current = true;
         if (savedQuestionsRef.current.length > 0) emptyDeletionRef.current = false;
       }
+      if (!active()) return;
+      setSyncError(reason);
       setSyncStatus('error');
-    } catch {
-      if (active()) setSyncStatus('error');
+    } catch (error) {
+      if (active()) { setSyncError(describeError({ error: 'exception', message: error?.message })); setSyncStatus('error'); }
     } finally {
       if (active()) {
         isSyncingRef.current = false;
@@ -179,8 +223,9 @@ export function useGrammarStore() {
     isSyncingRef.current = true;
     editsDuringSyncRef.current = [];
     setSyncStatus('syncing');
+    const fail = reason => { setSyncError(reason); setSyncStatus('error'); };
     try {
-      const cloud = await fetchGrammarFromCloud(endpoint);
+      const cloud = await fetchGrammarFromCloud(endpoint, r => { if (active()) setSyncError(describeError(r)); });
       if (!active()) return;
       if (!cloud) { setSyncStatus('error'); return; }
       // Legacy caches may contain useful data without a pending flag.
@@ -188,18 +233,19 @@ export function useGrammarStore() {
       const preserveLocal = savedQuestionsRef.current.length > 0
         || Object.keys(reviewProgressRef.current).length > 0;
       if (pendingRef.current || preserveLocal) {
-        if (!mergeCloud(cloud)) { setSyncStatus('error'); return; }
+        if (!mergeCloud(cloud)) { fail('local_storage: không lưu được dữ liệu trên máy'); return; }
         // An already-empty cloud needs no empty POST from an empty cache.
         markPending(savedQuestionsRef.current.length > 0 || Object.keys(reviewProgressRef.current).length > 0);
       } else if (!persistData(cloud.savedQuestions, cloud.reviewProgress)) {
-        setSyncStatus('error');
+        fail('local_storage: không lưu được dữ liệu trên máy');
         return;
       }
       saveGrammarRevision(cloud.serverRevision);
       readyRef.current = true;
+      setSyncError('');
       setSyncStatus(pendingRef.current ? 'syncing' : 'ok');
-    } catch {
-      if (active()) setSyncStatus('error');
+    } catch (error) {
+      if (active()) fail(describeError({ error: 'exception', message: error?.message }));
     } finally {
       if (active()) {
         isSyncingRef.current = false;
@@ -448,6 +494,7 @@ export function useGrammarStore() {
     underlines,
     sentenceNotes,
     syncStatus,
+    syncError,
     hasPending,
     cloudConfigured,
     setCloudConfigured,

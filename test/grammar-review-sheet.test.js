@@ -15,37 +15,40 @@ const CELL_LIMIT = 50000;
 
 function backend() {
   const sheets = new Map();
-  function makeSheet() {
+  // Every Sheets service call is logged: [sheet, operation, cells, characters].
+  const ops = [];
+  const log = (sheet, op, values = []) => ops.push([sheet, op, values.length, values.reduce((n, v) => n + String(v).length, 0)]);
+  function makeSheet(name) {
     const cells = new Map();
     return {
       cells,
-      getLastRow: () => Math.max(0, ...[...cells.keys()].map(key => Number(key.split(',')[0]))),
-      clearContents() { cells.clear(); },
+      getLastRow: () => { log(name, 'getLastRow'); return Math.max(0, ...[...cells.keys()].map(key => Number(key.split(',')[0]))); },
+      clearContents() { log(name, 'clearContents'); cells.clear(); },
       getRange(row, col, rows = 1, cols = 1) {
         const put = (key, value) => {
           if (typeof value === 'string' && value.length > CELL_LIMIT) throw new Error('Your input contains more than the maximum of 50000 characters in a single cell.');
           if (value === '') cells.delete(key); else cells.set(key, value);
         };
         return {
-          getValue: () => cells.get(`${row},${col}`) ?? '',
-          setValue(value) { put(`${row},${col}`, value); },
-          getValues: () => Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => cells.get(`${row + i},${col + j}`) ?? '')),
-          setValues(values) { values.forEach((r, i) => r.forEach((v, j) => put(`${row + i},${col + j}`, v))); },
-          clearContent() { for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) cells.delete(`${row + i},${col + j}`); },
+          getValue: () => { log(name, 'getValue'); return cells.get(`${row},${col}`) ?? ''; },
+          setValue(value) { log(name, 'setValue', [value]); put(`${row},${col}`, value); },
+          getValues: () => { log(name, 'getValues'); return Array.from({ length: rows }, (_, i) => Array.from({ length: cols }, (_, j) => cells.get(`${row + i},${col + j}`) ?? '')); },
+          setValues(values) { log(name, 'setValues', values.flat()); values.forEach((r, i) => r.forEach((v, j) => put(`${row + i},${col + j}`, v))); },
+          clearContent() { log(name, 'clearContent'); for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) cells.delete(`${row + i},${col + j}`); },
         };
       },
     };
   }
-  const ss = { getSheetByName: name => sheets.get(name), insertSheet: name => sheets.set(name, makeSheet()) };
+  const ss = { getSheetByName: name => sheets.get(name), insertSheet: name => sheets.set(name, makeSheet(name)) };
   const context = vm.createContext({
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() { log('-', 'flush'); } },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: key => key === 'GRAMMAR_SYNC_SECRET' ? SECRET : null }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ setMimeType: () => JSON.parse(text) }) },
   });
   vm.runInContext(readFileSync(new URL('../grammar-apps-script.js', import.meta.url), 'utf8'), context);
   return {
-    sheets, ss,
+    sheets, ss, ops,
     get: () => context.doGet({ parameter: { secret: SECRET } }),
     save: (savedQuestions, reviewProgress, expectedRevision) => context.doPost({ postData: { contents: JSON.stringify({ action: 'save', savedQuestions, reviewProgress, expectedRevision, secret: SECRET }) } }),
     seed(name, values) {
@@ -116,4 +119,70 @@ test('a corrupt Review row blocks hydration instead of silently dropping progres
   assert.equal(b.get().ok, false);
   assert.equal(b.save([q('q1')], { q1: rec(1) }, 1).ok, false);
   assert.equal(b.sheets.get('Review').getRange(1, 2).getValue(), '{broken');
+});
+
+// Cost of one "Đã hiểu" click with production-sized data (188 sentences of ~2.4k
+// characters, measured from real AI output). Counts Sheets calls and characters
+// written per sheet; real seconds per call are not measurable outside Apps Script.
+test('a review-only save (one "Đã hiểu") stays small: no full rewrite, no backup each time', () => {
+  const b = backend();
+  const pad = 'x'.repeat(2300);
+  const questions = Array.from({ length: 188 }, (_, i) => ({ ...q(`gq_${i}`), userNotes: pad }));
+  const review = Object.fromEntries(questions.map((item, i) => [item.savedId, rec(i)]));
+  assert.equal(b.save(questions, review, 0).ok, true);
+  b.ops.length = 0;
+  const clicked = { ...review, gq_7: rec(7, { level: 5, totalReviews: 99 }) };
+  const res = b.save(questions, clicked, 1);
+  assert.equal(res.ok, true);
+  const bySheet = {};
+  for (const [sheet, , cells, chars] of b.ops) {
+    const row = bySheet[sheet] ??= { calls: 0, writes: 0, chars: 0 };
+    row.calls++; if (cells) { row.writes++; row.chars += chars; }
+  }
+  console.log('Sheets calls per review-only save:', b.ops.length, JSON.stringify(bySheet));
+  // Before the change: 23 calls, ~957k characters (whole store + Backup + ReviewBackup).
+  assert.ok(b.ops.length <= 10);
+  assert.equal(bySheet.SavedQuestions.writes, 0);
+  assert.equal(bySheet.Backup.writes, 0);
+  assert.deepEqual(res.rowsWritten, { questions: 0, review: 1 });
+  assert.equal(res.backedUp, false);
+  assert.equal(b.get().reviewProgress.gq_7.totalReviews, 99);
+  assert.deepEqual(b.get().savedQuestions, questions);
+});
+
+test('backups still happen: first write, after 30 minutes, and before removing rows or review entries', () => {
+  const b = backend();
+  const backupTime = () => b.sheets.get('Backup').cells.get('1,1');
+  const r1 = b.save([q('a'), q('b')], { a: rec(1), b: rec(2) }, 0);
+  assert.equal(r1.backedUp, true); // no backup yet
+  assert.equal(b.save([q('a'), q('b')], { a: rec(3), b: rec(2) }, 1).backedUp, false);
+  b.sheets.get('Backup').cells.set('1,1', new Date(Date.now() - 31 * 60 * 1000).toISOString());
+  const r3 = b.save([q('a'), q('b')], { a: rec(4), b: rec(2) }, 2);
+  assert.equal(r3.backedUp, true);
+  assert.equal(JSON.parse(b.sheets.get('ReviewBackup').cells.get('1,2')).level, rec(3).level); // state before r3
+  assert.notEqual(backupTime(), undefined);
+  // Removing a review entry (unsave) backs up the previous rows first.
+  const r4 = b.save([q('a'), q('b')], { a: rec(4) }, 3);
+  assert.equal(r4.backedUp, true);
+  assert.equal(b.sheets.get('ReviewBackup').cells.has('2,1'), true);
+  assert.deepEqual(Object.keys(b.get().reviewProgress), ['a']);
+  // Removing a question row backs up the old rows; tail rows are cleared.
+  const r5 = b.save([q('b')], { a: rec(4) }, 4);
+  assert.equal(r5.backedUp, true);
+  assert.equal(b.sheets.get('Backup').cells.has('3,1'), true);
+  assert.deepEqual(b.get().savedQuestions, [q('b')]);
+});
+
+test('changed rows only: a middle question edit, a new entry and reordering read back exactly', () => {
+  const b = backend();
+  const qs = ['a', 'b', 'c', 'd'].map(q);
+  b.save(qs, { a: rec(1), b: rec(2), c: rec(3) }, 0);
+  const edited = qs.map(item => item.savedId === 'b' ? { ...item, userNotes: 'note' } : item);
+  const res = b.save(edited, { a: rec(1), b: rec(2), c: rec(9), d: rec(4) }, 1);
+  assert.deepEqual(res.rowsWritten, { questions: 1, review: 2 });
+  assert.deepEqual(b.get().savedQuestions, edited);
+  const reordered = { d: rec(4), c: rec(9), a: rec(1), b: rec(2) };
+  b.save(edited, reordered, 2);
+  assert.deepEqual(b.get().reviewProgress, reordered);
+  assert.equal(b.get().revision, 3);
 });

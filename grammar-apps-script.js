@@ -40,6 +40,10 @@ var REVIEW_MIGRATED_MARKER = 'migrated-to-Review-sheet';
 var MAX_REVIEW_ROW_CHARS = 45000;
 var LOCK_TIMEOUT_MS   = 10000; // 10 seconds timeout for script lock
 var MAX_QUESTIONS     = 5000;
+// Backup/ReviewBackup are rewritten at most every 30 minutes (or before a write
+// that removes rows or review entries), not on every click: each backup rewrote
+// the whole store while holding the lock shared with doGet.
+var BACKUP_MIN_INTERVAL_MS = 30 * 60 * 1000;
 
 // ── Authentication Helper ────────────────────────────────────────────────────
 
@@ -166,12 +170,12 @@ function validatePayload(payload) {
 
 // ── Review progress (one row per entry) ──────────────────────────────────────
 
-/** Read sheet rows into a map. Corrupt rows abort instead of disappearing on the next save. */
-function reviewRowsToMap(sheet) {
+/** Read sheet rows (raw values + map). Corrupt rows abort instead of disappearing on the next save. */
+function readReviewSheet(sheet) {
   var map = {};
   var lastRow = sheet.getLastRow();
-  if (!lastRow) return map;
-  sheet.getRange(1, 1, lastRow, 2).getValues().forEach(function(row, i) {
+  var values = lastRow ? sheet.getRange(1, 1, lastRow, 2).getValues() : [];
+  values.forEach(function(row, i) {
     if (row[0] === '' && row[1] === '') return;
     var record;
     try { record = JSON.parse(row[1]); } catch { record = null; }
@@ -180,7 +184,11 @@ function reviewRowsToMap(sheet) {
     }
     map[String(row[0])] = record;
   });
-  return map;
+  return { values: values, map: map };
+}
+
+function reviewRowsToMap(sheet) {
+  return readReviewSheet(sheet).map;
 }
 
 /** Legacy Meta!B1 JSON map; malformed or migrated values read as empty, as before. */
@@ -210,6 +218,29 @@ function readReviewProgress(ss, metaSheet) {
   return rows;
 }
 
+/**
+ * Write only the span of rows that differ from oldValues (one setValues call),
+ * then clear leftover rows. Returns the number of rows written.
+ */
+function writeChangedRows(sheet, oldValues, rows, width) {
+  var same = function(i) { return rows[i].every(function(v, j) { return String(oldValues[i][j]) === String(v); }); };
+  var first = 0;
+  while (first < rows.length && first < oldValues.length && same(first)) first++;
+  var last = rows.length - 1;
+  while (last >= first && last < oldValues.length && same(last)) last--;
+  if (last >= first) sheet.getRange(first + 1, 1, last - first + 1, width).setValues(rows.slice(first, last + 1));
+  if (oldValues.length > rows.length) sheet.getRange(rows.length + 1, 1, oldValues.length - rows.length, width).clearContent();
+  return last >= first ? last - first + 1 : 0;
+}
+
+/** True when the last backup is older than BACKUP_MIN_INTERVAL_MS or missing/unreadable. */
+function backupDue(ss) {
+  var sheet = ss.getSheetByName(SHEET_BACKUP);
+  if (!sheet) return true;
+  var at = new Date(sheet.getRange(1, 1).getValue()).getTime();
+  return !(Date.now() - at < BACKUP_MIN_INTERVAL_MS);
+}
+
 /** Replace the rows of a review sheet with the given map, clearing leftover rows. */
 function writeReviewRows(sheet, progress) {
   var rows = Object.keys(progress).map(function(id) { return [id, JSON.stringify(progress[id])]; });
@@ -224,21 +255,15 @@ function writeReviewRows(sheet, progress) {
  * Creates a pre-write snapshot of questions (Backup sheet) and of the previous
  * review progress (ReviewBackup sheet, one row per entry).
  */
-function createBackup(ss, questionsSheet, metaSheet, currentRevision, previousReview) {
+function createBackup(ss, oldValues, currentRevision, previousReview) {
   ensureSheet(ss, SHEET_BACKUP);
   var backupSheet = ss.getSheetByName(SHEET_BACKUP);
   backupSheet.clearContents();
 
-  var lastRow = questionsSheet.getLastRow();
-  if (lastRow >= 1) {
-    var oldValues = questionsSheet.getRange(1, 1, lastRow, 1).getValues();
-    backupSheet.getRange(2, 1, oldValues.length, 1).setValues(oldValues);
-  }
-
-  backupSheet.getRange(1, 1).setValue(new Date().toISOString());
-  backupSheet.getRange(1, 2).setValue('review progress: see sheet ' + SHEET_REVIEW_BACKUP);
-  backupSheet.getRange(1, 3).setValue(currentRevision);
-  backupSheet.getRange(1, 4).setValue(lastRow >= 1 ? lastRow : 0);
+  if (oldValues.length) backupSheet.getRange(2, 1, oldValues.length, 1).setValues(oldValues);
+  backupSheet.getRange(1, 1, 1, 4).setValues([[
+    new Date().toISOString(), 'review progress: see sheet ' + SHEET_REVIEW_BACKUP, currentRevision, oldValues.length,
+  ]]);
 
   ensureSheet(ss, SHEET_REVIEW_BACKUP);
   var reviewBackup = ss.getSheetByName(SHEET_REVIEW_BACKUP);
@@ -375,51 +400,56 @@ function doPost(e) {
       });
     }
 
-    // 7. Create pre-write snapshot in Backup/ReviewBackup sheets
-    // (reading the current progress first: corrupt Review rows abort before any write)
-    var previousReview = readReviewProgress(ss, metaSheet);
-    createBackup(ss, questionsSheet, metaSheet, serverRevision, previousReview);
-
-    // 8. In-place question writing with tail clearing (never leaves sheet empty midway)
-    if (payload.savedQuestions.length > 0) {
-      var rows = payload.savedQuestions.map(function(q) {
-        return [JSON.stringify(q)];
-      });
-      questionsSheet.getRange(1, 1, rows.length, 1).setValues(rows);
-    }
-
-    // Clear any extra rows from previous state
-    if (currentLastRow > payload.savedQuestions.length) {
-      questionsSheet.getRange(
-        payload.savedQuestions.length + 1,
-        1,
-        currentLastRow - payload.savedQuestions.length,
-        1
-      ).clearContent();
-    }
-
-    // 9. Write review progress: one row per entry in sheet "Review".
-    // The marker in Meta!B1 is written last, so an interrupted first migration
-    // still falls back to the legacy JSON on the next read.
+    // 7. Read current state once (corrupt Review rows abort before any write).
+    // Review progress: sheet "Review", or legacy Meta!B1 (same rule as readReviewProgress).
+    var started = Date.now();
+    var oldQuestions = currentLastRow ? questionsSheet.getRange(1, 1, currentLastRow, 1).getValues() : [];
+    var reviewSheet = ss.getSheetByName(SHEET_REVIEW);
+    var currentReview = reviewSheet ? readReviewSheet(reviewSheet) : { values: [], map: {} };
+    var useSheet = reviewSheet && (Object.keys(currentReview.map).length
+      || metaSheet.getRange(1, 2).getValue() === REVIEW_MIGRATED_MARKER);
+    var previousReview = useSheet ? currentReview.map : readLegacyReview(metaSheet);
+    var oldReviewRows = useSheet ? currentReview.values : [];
     var reviewProgress = payload.reviewProgress || {};
-    ensureSheet(ss, SHEET_REVIEW);
-    writeReviewRows(ss.getSheetByName(SHEET_REVIEW), reviewProgress);
-    metaSheet.getRange(1, 2).setValue(REVIEW_MIGRATED_MARKER);
+    var timings = { read: Date.now() - started };
 
-    // 10. Atomic revision increment
+    // 8. Pre-write snapshot in Backup/ReviewBackup: when the last one is old, or
+    // before a write that removes question rows or review entries.
+    var backedUp = payload.savedQuestions.length < oldQuestions.length
+      || Object.keys(reviewProgress).length < Object.keys(previousReview).length
+      || backupDue(ss);
+    if (backedUp) createBackup(ss, oldQuestions, serverRevision, previousReview);
+    timings.backup = Date.now() - started - timings.read;
+
+    // 9. Questions: rewrite only rows that changed (a review click changes none).
+    var questionRows = writeChangedRows(questionsSheet, oldQuestions,
+      payload.savedQuestions.map(function(q) { return [JSON.stringify(q)]; }), 1);
+    timings.questions = Date.now() - started - timings.read - timings.backup;
+
+    // 10. Review progress: one row per entry in sheet "Review", changed rows only.
+    ensureSheet(ss, SHEET_REVIEW);
+    var reviewRows = writeChangedRows(ss.getSheetByName(SHEET_REVIEW), oldReviewRows,
+      Object.keys(reviewProgress).map(function(id) { return [id, JSON.stringify(reviewProgress[id])]; }), 2);
+    timings.review = Date.now() - started - timings.read - timings.backup - timings.questions;
+
+    // 11. Revision + migration marker in one call, after the Review rows: an
+    // interrupted first migration still falls back to the legacy JSON on the next read.
     var newRevision = serverRevision + 1;
-    metaSheet.getRange(1, 1).setValue(newRevision);
-    metaSheet.getRange(1, 3).setValue('revision');
-    metaSheet.getRange(1, 4).setValue(new Date().toISOString());
+    metaSheet.getRange(1, 1, 1, 4).setValues([[newRevision, REVIEW_MIGRATED_MARKER, 'revision', new Date().toISOString()]]);
 
     // Flush changes to ensure persistence before releasing lock
     SpreadsheetApp.flush();
+    timings.total = Date.now() - started;
 
     return buildResponse({
       ok:             true,
       revision:       newRevision,
       serverRevision: newRevision,
       written:        payload.savedQuestions.length,
+      // Diagnostics only (visible in DevTools -> Network); clients ignore them.
+      timingsMs:      timings,
+      rowsWritten:    { questions: questionRows, review: reviewRows },
+      backedUp:       backedUp,
     });
 
   } catch(e) {
