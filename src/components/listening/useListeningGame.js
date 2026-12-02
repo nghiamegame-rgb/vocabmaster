@@ -13,6 +13,8 @@ import { formatVoiceStatus } from '../../utils/voiceSelection';
  * @param {string}   options.resetKey      changes when the filters change
  * @param {boolean}  [options.holdFeedback] keep an answered round on screen when that
  *                                          answer emptied the pool (until auto-advance)
+ * @param {boolean}  [options.holdRound]    keep the current round on screen when a non-filter
+ *                                          edit (e.g. unstarring) empties the pool, until next round
  * @param {(pool: object[], previousId: string|null) => ({correct: object, cards: object[], key?: unknown}|null)} options.buildRound
  *        Rounds are told apart by `key`, or by the correct word's id when there is none.
  * @param {(word: object) => string} options.textOf          what is read aloud
@@ -23,7 +25,7 @@ import { formatVoiceStatus } from '../../utils/voiceSelection';
  * @param {{current: HTMLInputElement|null}} options.inputRef
  */
 export function useListeningGame({
-  pool, minPool, resetKey, holdFeedback = false, buildRound, textOf, isTypedMatch,
+  pool, minPool, resetKey, holdFeedback = false, holdRound = false, buildRound, textOf, isTypedMatch,
   voiceKey, cycleVoices = false, onAnswer, autoFocusInput, inputRef,
 }) {
   const [round,         setRound]         = useState(null);
@@ -106,7 +108,7 @@ export function useListeningGame({
   useEffect(() => {
     const filtersChanged = resetKeyRef.current !== resetKey;
     resetKeyRef.current = resetKey;
-    if (holdFeedback && !filtersChanged && !hasEnough && answeredRef.current) return;
+    if (!filtersChanged && !hasEnough && ((holdFeedback && answeredRef.current) || holdRound)) return;
     clearAdvanceTimer();
     stopCurrentAudio();
     if (hasEnough) {

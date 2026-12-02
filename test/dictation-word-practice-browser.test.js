@@ -77,7 +77,7 @@ try {
     return { context, page, errors };
   }
 
-  const cards = page => page.locator('[id^="dictation-card-"]');
+  const cards = page => page.locator('[id^="dictation-card-"]:not([id^="dictation-card-star-"])');
   const stored = page => page.evaluate(() => Object.fromEntries(JSON.parse(localStorage.getItem('vocabmaster_dictation_data')).words.map(w => [
     w.id, Object.values(w.listen || {}).reduce((s, c) => [s[0] + (c.correct || 0), s[1] + (c.wrong || 0)], [0, 0]),
   ])));
@@ -135,7 +135,7 @@ try {
 
     // Wrong choice: only the asked word gets a "wrong".
     let before = await stored(page);
-    const wrongCard = page.locator(`[id^="dictation-card-"]:not([aria-label="Choose ${word}"])`).first();
+    const wrongCard = page.locator(`[id^="dictation-card-"]:not([id^="dictation-card-star-"]):not([aria-label="Choose ${word}"])`).first();
     const wrongWord = (await wrongCard.getAttribute('aria-label')).slice(7);
     let since = await spokenCount(page);
     await wrongCard.click();
@@ -318,7 +318,7 @@ try {
     await page.locator('#voice-settings-toggle').click();
     const m = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth - window.innerWidth,
-      cards: [...document.querySelectorAll('[id^="dictation-card-"]')].map(c => {
+      cards: [...document.querySelectorAll('[id^="dictation-card-"]:not([id^="dictation-card-star-"])')].map(c => {
         const box = c.getBoundingClientRect(); const text = c.querySelector('span.relative').getBoundingClientRect();
         return { fits: text.left >= box.left && text.right <= box.right, height: box.height, width: box.width };
       }),
