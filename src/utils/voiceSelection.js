@@ -120,8 +120,125 @@ export function findSavedVoice(voices, prefs) {
     || null;
 }
 
+export const toVoiceRef = voice => ({
+  voiceURI: String(voice?.voiceURI ?? ''),
+  name: String(voice?.name ?? ''),
+});
+
+/**
+ * Resolve all saved voices that exist on this device, in priority order.
+ * Supports both the new `prefs.voices` array and legacy single `{ voiceURI, name }`.
+ * Missing voices (from another device) are skipped; when none remain, falls back
+ * to the device's default English voice.
+ */
+export function resolveSelectedVoices(voices, prefs) {
+  const savedList = Array.isArray(prefs?.voices) && prefs.voices.length
+    ? prefs.voices
+    : ((prefs?.voiceURI || prefs?.name) ? [{ voiceURI: prefs.voiceURI || '', name: prefs.name || '' }] : []);
+  const seen = new Set();
+  const resolved = [];
+  for (const entry of savedList) {
+    const match = findSavedVoice(voices, entry);
+    if (!match) continue;
+    const key = voiceKey(match);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    resolved.push(match);
+  }
+  if (resolved.length) return resolved;
+  const fallback = pickDefaultVoice(voices) || listEnglishVoices(voices)[0] || null;
+  return fallback ? [fallback] : [];
+}
+
 export function resolveSelectedVoice(voices, prefs) {
-  return findSavedVoice(voices, prefs) || pickDefaultVoice(voices) || listEnglishVoices(voices)[0] || null;
+  return resolveSelectedVoices(voices, prefs)[0] || null;
+}
+
+/**
+ * Toggle a voice in the priority list (Dictation multi-voice mode).
+ * - Ticking a new voice appends it with the next priority number.
+ * - Unticking removes it and shifts all later priorities up.
+ * - At least one available voice must stay ticked; unticking the last one is ignored.
+ * Unavailable entries from other devices are preserved at the end so switching devices
+ * does not lose them.
+ */
+export function toggleVoiceSelection(currentRefs, voice, availableVoices) {
+  const active = resolveSelectedVoices(availableVoices, { voices: currentRefs });
+  const unavailable = (Array.isArray(currentRefs) ? currentRefs : [])
+    .filter(ref => !findSavedVoice(availableVoices, ref))
+    .map(toVoiceRef);
+  if (!voice) return [...active.map(toVoiceRef), ...unavailable];
+  const targetKey = voiceKey(voice);
+  const idx = active.findIndex(v => voiceKey(v) === targetKey);
+  if (idx !== -1) {
+    if (active.length <= 1) return [...active.map(toVoiceRef), ...unavailable];
+    const nextActive = active.filter((_, i) => i !== idx);
+    return [...nextActive.map(toVoiceRef), ...unavailable];
+  }
+  return [...active.map(toVoiceRef), toVoiceRef(voice), ...unavailable];
+}
+
+/**
+ * Change a ticked voice's 1-based priority number. Other ticked voices shift so
+ * priority numbers stay unique and contiguous (1..N).
+ */
+export function reorderVoiceSelection(currentRefs, voice, targetRank, availableVoices) {
+  const active = resolveSelectedVoices(availableVoices, { voices: currentRefs });
+  const unavailable = (Array.isArray(currentRefs) ? currentRefs : [])
+    .filter(ref => !findSavedVoice(availableVoices, ref))
+    .map(toVoiceRef);
+  if (!voice || active.length <= 1) return [...active.map(toVoiceRef), ...unavailable];
+  const fromIndex = active.findIndex(v => voiceKey(v) === voiceKey(voice));
+  if (fromIndex === -1) return [...active.map(toVoiceRef), ...unavailable];
+  const numeric = Number(targetRank);
+  if (!Number.isFinite(numeric)) return [...active.map(toVoiceRef), ...unavailable];
+  const toIndex = Math.max(0, Math.min(active.length - 1, Math.floor(numeric) - 1));
+  if (toIndex === fromIndex) return [...active.map(toVoiceRef), ...unavailable];
+  const nextActive = [...active];
+  const [moved] = nextActive.splice(fromIndex, 1);
+  nextActive.splice(toIndex, 0, moved);
+  return [...nextActive.map(toVoiceRef), ...unavailable];
+}
+
+/**
+ * Multi-voice replay rotation (Dictation):
+ *  - new itemKey (or first call, or voice list changed) → priority 1 (index 0);
+ *  - same itemKey again (Replay) → next voice, wrapping back to 1 after the last.
+ */
+export function createVoiceCycle() {
+  let currentKey = null;
+  let index = 0;
+  let listSig = '';
+  return {
+    next(itemKey, list) {
+      if (!list?.length) return null;
+      const sig = list.map(voiceKey).join('\u0001');
+      const sameItem = itemKey !== undefined && itemKey !== null && itemKey !== '' && currentKey === itemKey;
+      if (sameItem && sig === listSig) {
+        index = (index + 1) % list.length;
+      } else {
+        index = 0;
+      }
+      currentKey = itemKey ?? null;
+      listSig = sig;
+      return { voice: list[index], voiceIndex: index, voiceTotal: list.length };
+    },
+    reset() {
+      currentKey = null;
+      index = 0;
+      listSig = '';
+    },
+  };
+}
+
+/** Short label shown next to Replay, e.g. "Giọng 2/3 · Google UK English Female (Anh)". */
+export function formatVoiceStatus(info) {
+  if (!info) return '';
+  if (!info.voice) return 'Giọng Google dự phòng';
+  const label = voiceLabel(info.voice);
+  if (info.examApplied) return `Chế độ thi · ${label}`;
+  if (info.voiceTotal >= 1) return `Giọng ${info.voiceIndex + 1}/${info.voiceTotal} · ${label}`;
+  return label;
 }
 
 /**
@@ -168,12 +285,32 @@ export function createExamRotation(random = Math.random) {
  * What to say it with.
  * No English voice (Google fallback) → voice null, chosen rate, exam mode ignored.
  */
-export function planSpeech({ voices, prefs, itemKey, rotation }) {
+export function planSpeech({ voices, prefs, itemKey, rotation, cycleVoices = false, voiceCycle = null }) {
   const english = listEnglishVoices(voices);
-  if (!english.length) return { voice: null, rate: prefs.rate, examApplied: false };
+  if (!english.length) {
+    return cycleVoices
+      ? { voice: null, rate: prefs.rate, examApplied: false, voiceIndex: 0, voiceTotal: 0 }
+      : { voice: null, rate: prefs.rate, examApplied: false };
+  }
   if (prefs.examMode && rotation) {
     const { voice, offset } = rotation.assign(itemKey, examVoicePool(voices));
-    return { voice, rate: Math.round(clampRate(prefs.rate + offset) * 100) / 100, examApplied: true };
+    const rate = Math.round(clampRate(prefs.rate + offset) * 100) / 100;
+    return cycleVoices
+      ? { voice, rate, examApplied: true, voiceIndex: 0, voiceTotal: 1 }
+      : { voice, rate, examApplied: true };
+  }
+  if (cycleVoices && voiceCycle) {
+    const selected = resolveSelectedVoices(voices, prefs);
+    const picked = voiceCycle.next(itemKey, selected);
+    if (picked) {
+      return {
+        voice: picked.voice,
+        rate: prefs.rate,
+        examApplied: false,
+        voiceIndex: picked.voiceIndex,
+        voiceTotal: picked.voiceTotal,
+      };
+    }
   }
   return { voice: resolveSelectedVoice(voices, prefs), rate: prefs.rate, examApplied: false };
 }

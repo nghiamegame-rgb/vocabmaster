@@ -17,34 +17,50 @@ const broken = {
 
 test('nothing saved → defaults (default voice, 0.9, exam mode off)', () => {
   assert.equal(VOICE_PREFS_KEY, 'vocabmaster_voice_prefs');
-  assert.deepEqual(readVoicePrefs(memoryStorage()), { voiceURI: '', name: '', rate: 0.9, examMode: false });
-  assert.deepEqual(readVoicePrefs(memoryStorage()), { ...DEFAULT_VOICE_PREFS });
+  assert.deepEqual(readVoicePrefs(memoryStorage()), { voiceURI: '', name: '', voices: [], rate: 0.9, examMode: false });
+  assert.deepEqual(readVoicePrefs(memoryStorage()), { ...DEFAULT_VOICE_PREFS, voices: [] });
 });
 
 test('broken or unreadable settings → defaults, never an exception', () => {
   for (const raw of ['{oops', '"text"', '42', 'null', '[1,2]', '']) {
-    assert.deepEqual(readVoicePrefs(memoryStorage({ [VOICE_PREFS_KEY]: raw })), { ...DEFAULT_VOICE_PREFS }, raw);
+    assert.deepEqual(readVoicePrefs(memoryStorage({ [VOICE_PREFS_KEY]: raw })), { ...DEFAULT_VOICE_PREFS, voices: [] }, raw);
   }
-  assert.deepEqual(readVoicePrefs(broken), { ...DEFAULT_VOICE_PREFS });
-  assert.deepEqual(readVoicePrefs(null), { ...DEFAULT_VOICE_PREFS });
+  assert.deepEqual(readVoicePrefs(broken), { ...DEFAULT_VOICE_PREFS, voices: [] });
+  assert.deepEqual(readVoicePrefs(null), { ...DEFAULT_VOICE_PREFS, voices: [] });
 });
 
-test('each bad field falls back on its own; speed is clamped to 0.8–1.1', () => {
-  assert.deepEqual(normalizeVoicePrefs({ voiceURI: 5, name: {}, rate: 'fast', examMode: 'yes' }), { ...DEFAULT_VOICE_PREFS });
+test('each bad field falls back on its own; speed is clamped to 0.8–1.1; legacy single voice migrates to voices[0]', () => {
+  assert.deepEqual(normalizeVoicePrefs({ voiceURI: 5, name: {}, rate: 'fast', examMode: 'yes' }), { ...DEFAULT_VOICE_PREFS, voices: [] });
   assert.equal(normalizeVoicePrefs({ rate: 3 }).rate, 1.1);
   assert.equal(normalizeVoicePrefs({ rate: 0.1 }).rate, 0.8);
   assert.equal(normalizeVoicePrefs({ rate: NaN }).rate, 0.9);
   assert.equal(normalizeVoicePrefs({ rate: 1.0500000001 }).rate, 1.05);
   assert.equal(normalizeVoicePrefs({ name: 'x'.repeat(400) }).name, '');
   assert.deepEqual(normalizeVoicePrefs({ voiceURI: 'u', name: 'n', rate: 1, examMode: true, extra: 1 }),
-    { voiceURI: 'u', name: 'n', rate: 1, examMode: true });
+    { voiceURI: 'u', name: 'n', voices: [{ voiceURI: 'u', name: 'n' }], rate: 1, examMode: true });
+  assert.deepEqual(normalizeVoicePrefs({
+    voices: [{ voiceURI: 'a', name: 'A' }, { voiceURI: 'a', name: 'A' }, { voiceURI: '', name: '' }, { voiceURI: 'b', name: 'B' }],
+    rate: 1,
+  }), {
+    voiceURI: 'a',
+    name: 'A',
+    voices: [{ voiceURI: 'a', name: 'A' }, { voiceURI: 'b', name: 'B' }],
+    rate: 1,
+    examMode: false,
+  });
 });
 
-test('saves voiceURI + name (no list position) under its own key only', () => {
+test('saves voiceURI + name + voices list (no list position) under its own key only', () => {
   const storage = memoryStorage({ vocabmaster_words: '[1]' });
   assert.equal(writeVoicePrefs(storage, { voiceURI: 'uri-george', name: 'George', rate: 1, examMode: true }), true);
   assert.deepEqual([...storage.map.keys()].sort(), [VOICE_PREFS_KEY, 'vocabmaster_words']);
-  assert.deepEqual(JSON.parse(storage.map.get(VOICE_PREFS_KEY)), { voiceURI: 'uri-george', name: 'George', rate: 1, examMode: true });
+  assert.deepEqual(JSON.parse(storage.map.get(VOICE_PREFS_KEY)), {
+    voiceURI: 'uri-george',
+    name: 'George',
+    voices: [{ voiceURI: 'uri-george', name: 'George' }],
+    rate: 1,
+    examMode: true,
+  });
   assert.equal(storage.map.get('vocabmaster_words'), '[1]');
   assert.equal(writeVoicePrefs(broken, {}), false);
   assert.equal(writeVoicePrefs(null, {}), false);
@@ -66,7 +82,7 @@ const audioPlayed = [];
 globalThis.Audio = class { constructor(src) { this.src = src; audioPlayed.push(this); } play() { return Promise.resolve(); } pause() {} };
 
 const { playAudio, getLastSpeechEngine, subscribeVoices } = await import('../src/utils/audio.js');
-const { speakWithSettings, previewVoice, saveVoiceSettings, loadVoiceSettings, onSpeechInterrupt, SAMPLE_SENTENCE } =
+const { speakWithSettings, previewVoice, previewSpecificVoice, saveVoiceSettings, loadVoiceSettings, onSpeechInterrupt, SAMPLE_SENTENCE } =
   await import('../src/utils/voiceSpeech.js');
 const last = () => spoken.at(-1);
 
@@ -144,4 +160,42 @@ test('settings that cannot be saved still apply for this session', () => {
   store.setItem = realSet;
   assert.equal(saveVoiceSettings(loadVoiceSettings()), true);
   assert.equal(JSON.parse(store.getItem(VOICE_PREFS_KEY)).voiceURI, 'george');
+});
+
+test('multi-voice cycling through speakWithSettings: rotates on replay, resets on new item, previews do not alter cycle', () => {
+  saveVoiceSettings({
+    voices: [
+      { voiceURI: 'george', name: voices[1].name },
+      { voiceURI: 'zira', name: voices[0].name },
+    ],
+    rate: 1.05,
+    examMode: false,
+  });
+  const h1 = speakWithSettings('Hello', { itemKey: 's1', cycleVoices: true });
+  assert.equal(last().voice, voices[1]);
+  assert.equal(last().rate, 1.05);
+  assert.equal(h1.info.voiceIndex, 0);
+  assert.equal(h1.info.voiceTotal, 2);
+
+  // Preview buttons do not disturb rotation state
+  previewVoice();
+  assert.equal(last().voice, voices[1], 'preview uses priority 1');
+  previewSpecificVoice(voices[0]);
+  assert.equal(last().voice, voices[0], 'specific preview uses requested voice');
+
+  // Next replay of s1 advances to voice 2
+  const h2 = speakWithSettings('Hello', { itemKey: 's1', cycleVoices: true });
+  assert.equal(last().voice, voices[0]);
+  assert.equal(h2.info.voiceIndex, 1);
+
+  // Next replay wraps back to voice 1
+  const h3 = speakWithSettings('Hello', { itemKey: 's1', cycleVoices: true });
+  assert.equal(last().voice, voices[1]);
+  assert.equal(h3.info.voiceIndex, 0);
+
+  // New item resets to voice 1 even after voice 1 was already played
+  speakWithSettings('Hello', { itemKey: 's1', cycleVoices: true }); // now at index 1
+  const hNew = speakWithSettings('World', { itemKey: 's2', cycleVoices: true });
+  assert.equal(last().voice, voices[1]);
+  assert.equal(hNew.info.voiceIndex, 0);
 });

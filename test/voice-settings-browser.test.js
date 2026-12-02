@@ -128,7 +128,13 @@ try {
 
   // ── 2. Choose voice and speed; preview; Listening uses them ──
   await page.locator('#voice-select').selectOption({ label: 'Microsoft George (Anh)' });
-  assert.deepEqual(await prefs(), { voiceURI: GEORGE, name: GEORGE, rate: 0.9, examMode: false });
+  assert.deepEqual(await prefs(), {
+    voiceURI: GEORGE,
+    name: GEORGE,
+    voices: [{ voiceURI: GEORGE, name: GEORGE }],
+    rate: 0.9,
+    examMode: false,
+  });
   let said = await speech(() => page.locator('#voice-preview').click());
   assert.match(said.text, /next train to London/);
   assert.equal(said.voice, GEORGE);
@@ -171,7 +177,8 @@ try {
   assert.equal(said.text, 'The weather is nice today.');
   await openPanel();
   assert.equal(await page.locator('#voice-exam-toggle').getAttribute('aria-checked'), 'true', 'same setting as Listening');
-  assert.equal(await page.locator('#voice-select').inputValue() !== '', true);
+  assert.equal(await page.locator('#voice-checklist [data-voice-row][data-checked="true"]').count(), 1, 'Dictation uses multi-voice checklist with saved voice checked');
+  assert.equal(await page.locator('#voice-select').count(), 0, 'Dictation replaces <select> with checklist');
   const first = said.voice;
   said = await speech(() => page.locator('#dictation-replay').click());
   assert.equal(said.voice, first, 'replay keeps the sentence voice');

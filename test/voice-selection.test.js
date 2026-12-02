@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   isEnglishVoice, voiceRegion, isNaturalVoice, isUnnaturalVoice, listEnglishVoices, voiceLabel, voiceLabels,
-  pickDefaultVoice, findSavedVoice, resolveSelectedVoice, examVoicePool, createExamRotation, planSpeech, voiceKey,
+  pickDefaultVoice, findSavedVoice, resolveSelectedVoice, resolveSelectedVoices, toggleVoiceSelection,
+  reorderVoiceSelection, createVoiceCycle, formatVoiceStatus, toVoiceRef,
+  examVoicePool, createExamRotation, planSpeech, voiceKey,
   VOICE_RATE_MIN, VOICE_RATE_MAX, EXAM_RATE_JITTER,
 } from '../src/utils/voiceSelection.js';
 
@@ -169,4 +171,62 @@ test('planSpeech: exam mode varies speed slightly and stays in range', () => {
 test('planSpeech: no English voice (Google fallback) ignores exam mode', () => {
   const plan = planSpeech({ voices: [french], prefs: { rate: 0.95, examMode: true }, itemKey: 'a', rotation: createExamRotation() });
   assert.deepEqual(plan, { voice: null, rate: 0.95, examApplied: false });
+});
+
+test('resolveSelectedVoices: priority order, legacy migration, missing voices skipped, fallback to default', () => {
+  const list = resolveSelectedVoices(ALL, {
+    voices: [toVoiceRef(george), { voiceURI: 'missing', name: 'Missing' }, toVoiceRef(zira), toVoiceRef(george)],
+  });
+  assert.deepEqual(list, [george, zira], 'missing skipped and duplicates removed');
+  assert.deepEqual(resolveSelectedVoices(ALL, { voiceURI: george.voiceURI, name: george.name }), [george], 'legacy single voice');
+  assert.deepEqual(resolveSelectedVoices(ALL, { voices: [{ voiceURI: 'missing', name: 'Missing' }] }), [david], 'all missing → default');
+  assert.deepEqual(resolveSelectedVoices([french], { voices: [toVoiceRef(george)] }), [], 'no English voices → empty');
+});
+
+test('toggleVoiceSelection & reorderVoiceSelection: unique contiguous priorities, cannot uncheck last voice', () => {
+  // Start from empty (default is david) → ticking george produces [david, george]
+  let refs = toggleVoiceSelection([], george, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([david, george]));
+  // Tick zira → priority 3
+  refs = toggleVoiceSelection(refs, zira, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([david, george, zira]));
+  // Move zira (3) → 1 → [zira, david, george]
+  refs = reorderVoiceSelection(refs, zira, 1, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([zira, david, george]));
+  // Move zira (1) → 2 → [david, zira, george]
+  refs = reorderVoiceSelection(refs, zira, 2, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([david, zira, george]));
+  // Untick david (1) → remaining shift up to [zira (1), george (2)]
+  refs = toggleVoiceSelection(refs, david, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([zira, george]));
+  // Untick george (2) → [zira (1)]
+  refs = toggleVoiceSelection(refs, george, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: refs })), names([zira]));
+  // Cannot untick the last remaining voice
+  const blocked = toggleVoiceSelection(refs, zira, ALL);
+  assert.deepEqual(names(resolveSelectedVoices(ALL, { voices: blocked })), names([zira]));
+});
+
+test('createVoiceCycle & planSpeech(cycleVoices): 1→2→3→1 on replay, reset to 1 on new item', () => {
+  const voiceCycle = createVoiceCycle();
+  const prefs = { voices: [toVoiceRef(george), toVoiceRef(zira), toVoiceRef(aria)], rate: 1, examMode: false };
+  const p1 = planSpeech({ voices: ALL, prefs, itemKey: 'word:1', cycleVoices: true, voiceCycle });
+  const p2 = planSpeech({ voices: ALL, prefs, itemKey: 'word:1', cycleVoices: true, voiceCycle });
+  const p3 = planSpeech({ voices: ALL, prefs, itemKey: 'word:1', cycleVoices: true, voiceCycle });
+  const p4 = planSpeech({ voices: ALL, prefs, itemKey: 'word:1', cycleVoices: true, voiceCycle });
+  assert.deepEqual([p1.voice, p2.voice, p3.voice, p4.voice], [george, zira, aria, george]);
+  assert.deepEqual([p1.voiceIndex, p2.voiceIndex, p3.voiceIndex, p4.voiceIndex], [0, 1, 2, 0]);
+  assert.equal(p2.voiceTotal, 3);
+  assert.equal(formatVoiceStatus(p2), 'Giọng 2/3 · Microsoft Zira (Mỹ)');
+  // New item resets to priority 1
+  const next = planSpeech({ voices: ALL, prefs, itemKey: 'word:2', cycleVoices: true, voiceCycle });
+  assert.equal(next.voice, george);
+  assert.equal(next.voiceIndex, 0);
+  // Single voice always returns same voice
+  const singlePrefs = { voices: [toVoiceRef(zira)], rate: 0.95, examMode: false };
+  const s1 = planSpeech({ voices: ALL, prefs: singlePrefs, itemKey: 'word:3', cycleVoices: true, voiceCycle });
+  const s2 = planSpeech({ voices: ALL, prefs: singlePrefs, itemKey: 'word:3', cycleVoices: true, voiceCycle });
+  assert.deepEqual([s1.voice, s2.voice], [zira, zira]);
+  assert.equal(formatVoiceStatus(s1), 'Giọng 1/1 · Microsoft Zira (Mỹ)');
+  assert.equal(formatVoiceStatus({ voice: null, voiceIndex: 0, voiceTotal: 0 }), 'Giọng Google dự phòng');
 });

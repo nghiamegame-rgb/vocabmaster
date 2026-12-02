@@ -4,6 +4,7 @@ import {
   Eye, EyeOff, Volume2, Send, Eraser, Lightbulb, Keyboard, Languages, Gauge,
 } from 'lucide-react';
 import { onSpeechInterrupt, speakWithSettings } from '../../utils/voiceSpeech';
+import { formatVoiceStatus } from '../../utils/voiceSelection';
 import { compareDictation, matchedWordIndexes, normalizeWord, tokenizeSentence } from '../../utils/dictationCheck';
 import { lessonProgress } from '../../utils/dictationModel';
 import { readDictationPrefs, writeDictationPrefs } from '../../utils/dictationStorage';
@@ -61,6 +62,7 @@ export default function DictationPractice({ store, lesson, lessons, onSelectLess
   const [autoFocusInput, setAutoFocusInput] = useState(() => readListeningAutofocus(safeLocalStorage()));
   const [isPlaying, setIsPlaying] = useState(false);
   const [notice, setNotice] = useState('');
+  const [voiceStatus, setVoiceStatus] = useState('');
 
   const inputRef = useRef(null);
   const handleRef = useRef(null);
@@ -87,31 +89,34 @@ export default function DictationPractice({ store, lesson, lessons, onSelectLess
     setIsPlaying(false);
   }, []);
 
-  const speak = useCallback((text, itemKey) => {
+  const speak = useCallback((text, itemKey, { cycleVoices = true } = {}) => {
     clearTimeout(loopTimerRef.current);
     try { handleRef.current?.cancel(); } catch { /* ignore */ }
     const token = Symbol('play');
     playingIdRef.current = token;
     setIsPlaying(true);
-    handleRef.current = speakWithSettings(text, {
+    const handle = speakWithSettings(text, {
       itemKey,
       speed: prefsRef.current.speed,
+      cycleVoices,
       onEnd: () => {
         if (playingIdRef.current !== token) return;
         if (prefsRef.current.loop) {
-          loopTimerRef.current = setTimeout(() => { if (playingIdRef.current === token) speak(text, itemKey); }, 800);
+          loopTimerRef.current = setTimeout(() => { if (playingIdRef.current === token) speak(text, itemKey, { cycleVoices }); }, 800);
         } else {
           playingIdRef.current = null;
           setIsPlaying(false);
         }
       },
     });
+    handleRef.current = handle;
+    if (cycleVoices) setVoiceStatus(formatVoiceStatus(handle.info));
   }, []);
 
   const sentenceId = sentence?.id;
   // New sentence: reset the attempt, optionally auto-play and focus the input.
   useEffect(() => {
-    setTyped(''); setRevealed(new Set()); setResult(null); setShowAll(false); setNotice('');
+    setTyped(''); setRevealed(new Set()); setResult(null); setShowAll(false); setNotice(''); setVoiceStatus('');
     if (!sentence) return undefined;
     stop();
     const timers = [];
@@ -258,6 +263,16 @@ export default function DictationPractice({ store, lesson, lessons, onSelectLess
             >
               <Repeat size={15} /> Lặp
             </button>
+            {voiceStatus && (
+              <span
+                id="dictation-voice-status"
+                role="status"
+                title={voiceStatus}
+                className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink-soft)] max-w-full truncate"
+              >
+                {voiceStatus}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Tốc độ đọc">
             <Gauge size={14} className="text-[var(--sb-terracotta-text)]" />
@@ -368,7 +383,7 @@ export default function DictationPractice({ store, lesson, lessons, onSelectLess
               const saved = store.isWordSaved(token.text);
               return (
                 <li key={i} data-chip-state="open" data-saved={saved ? 'true' : 'false'} className={`vm-scale-in flex items-center rounded-lg border text-sm font-medium ${saved ? 'bg-[var(--sb-plum-soft)] border-[var(--sb-plum)] text-[var(--sb-plum-text)]' : 'bg-[var(--sb-paper-card)] border-[var(--sb-ink-border)] text-[var(--sb-ink)]'}`}>
-                  <button type="button" onMouseDown={keepTyping} onClick={() => speak(token.text, voiceItem)} className="px-2 py-1 hover:text-[var(--sb-terracotta-text)]" title="Nghe từ này">{token.text}</button>
+                  <button type="button" onMouseDown={keepTyping} onClick={() => speak(token.text, voiceItem, { cycleVoices: false })} className="px-2 py-1 hover:text-[var(--sb-terracotta-text)]" title="Nghe từ này">{token.text}</button>
                   <button
                     type="button" onMouseDown={keepTyping} onClick={() => {
                       const status = store.toggleWord(token.text);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { speakWithSettings } from '../../utils/voiceSpeech';
+import { formatVoiceStatus } from '../../utils/voiceSelection';
 
 /**
  * Round engine shared by Listening Review (Vocabulary) and Dictation → "Từ đã lưu":
@@ -23,7 +24,7 @@ import { speakWithSettings } from '../../utils/voiceSpeech';
  */
 export function useListeningGame({
   pool, minPool, resetKey, holdFeedback = false, buildRound, textOf, isTypedMatch,
-  voiceKey, onAnswer, autoFocusInput, inputRef,
+  voiceKey, cycleVoices = false, onAnswer, autoFocusInput, inputRef,
 }) {
   const [round,         setRound]         = useState(null);
   const [answered,      setAnswered]      = useState(false);
@@ -33,8 +34,10 @@ export function useListeningGame({
   const [isPlaying,     setIsPlaying]     = useState(false);
   const [listenCount,   setListenCount]   = useState(0);   // how many times Replay was clicked
   const [typingInput,   setTypingInput]   = useState('');  // user's typed answer
+  const [voiceStatus,   setVoiceStatus]   = useState('');
 
   const audioRef        = useRef(null);
+  const autoPlayTimerRef = useRef(null);
   const advanceTimerRef = useRef(null);
   const answeredRef     = useRef(false);
   const poolRef         = useRef([]);
@@ -56,7 +59,15 @@ export function useListeningGame({
     }
   }
 
+  function clearAutoPlayTimer() {
+    if (autoPlayTimerRef.current) {
+      clearTimeout(autoPlayTimerRef.current);
+      autoPlayTimerRef.current = null;
+    }
+  }
+
   function stopCurrentAudio() {
+    clearAutoPlayTimer();
     if (audioRef.current) {
       try { audioRef.current.cancel(); } catch { /* ignore */ }
       audioRef.current = null;
@@ -67,12 +78,14 @@ export function useListeningGame({
   /* ── Build a new round from the current pool ── */
   const startNewRound = useCallback((words, prevId) => {
     clearAdvanceTimer();
+    clearAutoPlayTimer();
     if (words.length < minPool) {
       answeredRef.current = false;
       setRound(null);
       setAnswered(false);
       setSelectedWord(null);
       setTypingInput('');
+      setVoiceStatus('');
       return;
     }
     const r = buildRef.current(words, prevId);
@@ -85,6 +98,7 @@ export function useListeningGame({
     setSelectedWord(null);
     setListenCount(0);   // reset hint counter
     setTypingInput('');  // clear typing field
+    setVoiceStatus('');
   }, [minPool]);
 
   /* ── Start first round when the screen mounts or the filters change ── */
@@ -103,6 +117,7 @@ export function useListeningGame({
       setAnswered(false);
       setSelectedWord(null);
       setTypingInput('');
+      setVoiceStatus('');
       setRound(null);
     }
     // We deliberately only react to the filters and "enough words", not every words update.
@@ -119,8 +134,12 @@ export function useListeningGame({
   /* ── Auto-play audio when a new round starts ── */
   useEffect(() => {
     if (!round || answered) return;
-    const timer = setTimeout(() => triggerAudio(textOf(round.correct)), 400);
-    return () => clearTimeout(timer);
+    clearAutoPlayTimer();
+    autoPlayTimerRef.current = setTimeout(() => {
+      autoPlayTimerRef.current = null;
+      triggerAudio(textOf(round.correct));
+    }, 400);
+    return () => clearAutoPlayTimer();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roundKey]);
 
@@ -135,12 +154,15 @@ export function useListeningGame({
 
   /* ── Audio trigger ── */
   function triggerAudio(text) {
+    clearAutoPlayTimer();
     // Cancel whatever is playing (handle works for both Web Speech & Audio element)
     if (audioRef.current) {
       try { audioRef.current.cancel(); } catch { /* ignore */ }
     }
     setIsPlaying(true);
-    audioRef.current = speakWithSettings(text, { itemKey: `${voiceKey}:${roundSeqRef.current}` });
+    const handle = speakWithSettings(text, { itemKey: `${voiceKey}:${roundSeqRef.current}`, cycleVoices });
+    audioRef.current = handle;
+    if (cycleVoices) setVoiceStatus(formatVoiceStatus(handle.info));
     setTimeout(() => setIsPlaying(false), 2000);
   }
 
@@ -206,7 +228,7 @@ export function useListeningGame({
   }
 
   return {
-    round, answered, score, totalPlayed, isPlaying, listenCount, typingInput, hasEnough,
+    round, answered, score, totalPlayed, isPlaying, listenCount, typingInput, hasEnough, voiceStatus,
     isCorrectAnswer: answered && selectedWord?.id === round?.correct?.id,
     handleReplay, handleTypingChange, handleCardClick, handleNext, cardState, stop,
   };

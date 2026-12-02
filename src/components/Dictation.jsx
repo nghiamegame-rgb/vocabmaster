@@ -43,7 +43,7 @@ export default function Dictation({ store }) {
           ))}
         </div>
         {/* "Từ đã lưu" places its own voice button. */}
-        {section !== 'words' && <VoiceSettings />}
+        {section !== 'words' && <VoiceSettings multiVoice />}
       </div>
 
       {section === 'practice' && (

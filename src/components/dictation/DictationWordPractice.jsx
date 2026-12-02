@@ -79,6 +79,7 @@ export default function DictationWordPractice({ store }) {
     textOf: word => word.word,
     isTypedMatch: isTypedWord,
     voiceKey: 'dictword-list',
+    cycleVoices: true,
     onAnswer: (word, isCorrect) => {
       picker.record(word.id, isCorrect);
       store.recordWordListen(word.id, isCorrect);
@@ -109,7 +110,7 @@ export default function DictationWordPractice({ store }) {
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <StatsBar score={game.score} total={game.totalPlayed} />
         <AutoFocusToggle id="dictation-words-autofocus-toggle" enabled={autoFocusInput} onToggle={() => toggleAutoFocus(inputRef.current)} />
-        <VoiceSettings />
+        <VoiceSettings multiVoice />
       </div>
 
       {/* ── Filters (only those the saved words can use) ── */}
@@ -149,6 +150,7 @@ export default function DictationWordPractice({ store }) {
             answered={answered}
             replayId="dictation-practice-replay"
             onReplay={game.handleReplay}
+            voiceStatus={game.voiceStatus}
             inputId="dictation-practice-input"
             inputRef={inputRef}
             value={game.typingInput}

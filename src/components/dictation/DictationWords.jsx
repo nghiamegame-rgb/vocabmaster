@@ -29,7 +29,7 @@ export default function DictationWords({ store }) {
           ))}
         </div>
         {/* In practice the voice button sits in the stats row, like Listening Review. */}
-        {view === 'list' && <VoiceSettings />}
+        {view === 'list' && <VoiceSettings multiVoice />}
       </div>
       {view === 'listen' ? <DictationWordPractice store={store} /> : <DictationWordList store={store} />}
     </div>
@@ -72,7 +72,7 @@ function DictationWordList({ store }) {
             <li key={w.id} id={`dictation-word-${w.id}`} className="vm-card vm-card-interactive rounded-2xl p-4 flex flex-col justify-between gap-3 min-w-0">
               <p lang="en" className="text-[var(--sb-ink)] font-bold text-base sm:text-lg leading-snug break-words">{w.word}</p>
               <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-[var(--sb-ink-border)]">
-                <button type="button" onClick={() => speakWithSettings(w.word, { itemKey: `word:${w.id}` })} aria-label={`Nghe từ ${w.word}`} className="vm-btn p-2 rounded-xl text-[var(--sb-terracotta-text)] hover:text-[var(--sb-terracotta-hover)] hover:bg-[var(--sb-paper-deep)] shrink-0">
+                <button type="button" onClick={() => speakWithSettings(w.word, { itemKey: `word:${w.id}`, cycleVoices: true })} aria-label={`Nghe từ ${w.word}`} className="vm-btn p-2 rounded-xl text-[var(--sb-terracotta-text)] hover:text-[var(--sb-terracotta-hover)] hover:bg-[var(--sb-paper-deep)] shrink-0">
                   <Volume2 size={16} />
                 </button>
                 <button type="button" onClick={() => store.unsaveWord(w.id)} aria-label={`Xoá từ ${w.word}`} className="vm-btn p-2 rounded-xl text-[var(--sb-berry-text)] hover:bg-[var(--sb-berry-soft)] shrink-0">

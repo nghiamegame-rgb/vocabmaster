@@ -52,7 +52,7 @@ export function AutoFocusToggle({ id, enabled, onToggle }) {
  * typing input (hidden once answered).
  */
 export function PromptCard({
-  label, hint, isPlaying, listenCount, answered, replayId, onReplay, inputId, inputRef, value, onChange,
+  label, hint, isPlaying, listenCount, answered, replayId, onReplay, voiceStatus = '', inputId, inputRef, value, onChange,
 }) {
   return (
     <div className="vm-card rounded-2xl p-5 mb-5 flex flex-col gap-4">
@@ -96,18 +96,30 @@ export function PromptCard({
         </div>
 
         {/* Replay button */}
-        <button
-          id={replayId}
-          onClick={onReplay}
-          disabled={answered}
-          className="
-            vm-btn vm-btn-primary flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm
-            disabled:opacity-50 shrink-0
-          "
-        >
-          <Volume2 size={16} />
-          Replay
-        </button>
+        <div className="flex flex-col items-center sm:items-end gap-1.5 shrink-0 max-w-full">
+          <button
+            id={replayId}
+            onClick={onReplay}
+            disabled={answered}
+            className="
+              vm-btn vm-btn-primary flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm
+              disabled:opacity-50 shrink-0
+            "
+          >
+            <Volume2 size={16} />
+            Replay
+          </button>
+          {voiceStatus && (
+            <span
+              id="listening-voice-status"
+              role="status"
+              title={voiceStatus}
+              className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--sb-paper-deep)] border border-[var(--sb-ink-border)] text-[var(--sb-ink-soft)] max-w-[240px] truncate"
+            >
+              {voiceStatus}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* ── Typing input ── */}
