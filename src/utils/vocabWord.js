@@ -1,3 +1,4 @@
+import { normalizeHighlight } from './vocabHighlight.js';
 // Normalise a new or imported Vocabulary entry to the constraints enforced by
 // google-apps-script.js::vocabValidate. Invalid values move to the nearest valid
 // value and are listed in `adjusted`; missing optional fields get defaults
@@ -43,6 +44,12 @@ export function normalizeWordInput(input, now = Date.now()) {
   else if (input.wordType != null && input.wordType !== '') adjusted.push('wordType');
   const lastReviewedDate = timestamp('lastReviewedDate');
   if (lastReviewedDate !== undefined) word.lastReviewedDate = lastReviewedDate;
+  // Spelling highlight is optional; ranges that do not fit this spelling are dropped.
+  if (input.highlight != null && input.highlight !== '') {
+    const highlight = typeof input.highlight === 'string' ? normalizeHighlight(input.highlight, word.english.length) : '';
+    if (highlight) word.highlight = highlight;
+    if (highlight !== input.highlight) adjusted.push('highlight');
+  }
   if (input.hardMarked) {
     word.hardMarked = true;
     if (input.hardMarked !== true) adjusted.push('hardMarked');

@@ -514,3 +514,13 @@ body {
     display: none;
   }
 }
+
+/* Vocabulary-only spelling highlight (HighlightedWord). */
+.vm-hl {
+  color: #D85A30;
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+h3 .vm-hl { font-weight: 800; } /* card titles are already 800 */

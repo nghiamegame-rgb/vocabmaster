@@ -103,6 +103,7 @@ export function useVocabStore() {
         const updated = { ...w, ...fields };
         // Always ensure annotation field is a string
         if (typeof updated.annotation !== 'string') updated.annotation = '';
+        if ('highlight' in updated && !updated.highlight) delete updated.highlight;
         if ('hardMarked' in updated) {
           if (updated.hardMarked) updated.hardMarked = true;
           else delete updated.hardMarked;
