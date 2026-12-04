@@ -8,6 +8,8 @@ import { playAudio } from '../utils/audio';
 import { isDueForReview } from '../hooks/useVocabStore';
 import { normalizeWordInput } from '../utils/vocabWord';
 import Pagination, { PAGE_SIZE } from './Pagination';
+import HighlightField, { HighlightedWord } from './HighlightField';
+import { parseHighlight, normalizeHighlight } from '../utils/vocabHighlight';
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                            */
@@ -45,6 +47,7 @@ const WordCard = memo(function WordCard({ word, onDelete, onUpdate, onToggleHard
     vietnamese: word.vietnamese,
     imageUrl:   word.imageUrl || '',
     wordType:   word.wordType || 'Word',
+    highlight:  word.highlight || '',
   });
   const [imgError, setImgError] = useState(false);
 
@@ -60,8 +63,14 @@ const WordCard = memo(function WordCard({ word, onDelete, onUpdate, onToggleHard
 
   async function saveEdit() {
     if (!editFields.english.trim() || !editFields.vietnamese.trim()) return;
+    // Ranges were made on the raw input; the saved word is trimmed, so shift them.
+    const english = editFields.english.trim();
+    const lead = editFields.english.length - editFields.english.trimStart().length;
+    const highlight = normalizeHighlight(parseHighlight(editFields.highlight, editFields.english.length)
+      .map(([s, e]) => `${Math.max(0, s - lead)}-${e - lead}`).join(','), english.length);
     const saved = await onUpdate(word.id, {
-      english:    editFields.english.trim(),
+      english,
+      highlight,
       annotation: editFields.annotation.trim(),
       vietnamese: editFields.vietnamese.trim(),
       imageUrl:   editFields.imageUrl.trim(),
@@ -78,6 +87,7 @@ const WordCard = memo(function WordCard({ word, onDelete, onUpdate, onToggleHard
       vietnamese: word.vietnamese,
       imageUrl:   word.imageUrl || '',
       wordType:   word.wordType || 'Word',
+      highlight:  word.highlight || '',
     });
     setEditing(false);
   }
@@ -151,13 +161,29 @@ const WordCard = memo(function WordCard({ word, onDelete, onUpdate, onToggleHard
       <div className="p-4 pt-2">
         {editing ? (
           <div className="space-y-2">
-            <input
+            <HighlightField
               id={`edit-english-${word.id}`}
               value={editFields.english}
-              onChange={e => setEditFields(f => ({ ...f, english: e.target.value }))}
+              highlight={editFields.highlight}
+              // Changing the spelling invalidates the old positions.
+              onTextChange={english => setEditFields(f => ({ ...f, english, highlight: '' }))}
+              onHighlightChange={highlight => setEditFields(f => ({ ...f, highlight }))}
               placeholder="English word"
               className="w-full vm-input rounded-lg px-3 py-2 text-sm font-semibold"
             />
+            <p id={`highlight-preview-${word.id}`} className="sb-vocab-meta flex items-center gap-2 flex-wrap">
+              <span>Xem trước: <span className="text-[var(--sb-ink)] font-bold"><HighlightedWord text={editFields.english} highlight={editFields.highlight} /></span></span>
+              {editFields.highlight && (
+                <button
+                  id={`clear-highlight-${word.id}`}
+                  type="button"
+                  onClick={() => setEditFields(f => ({ ...f, highlight: '' }))}
+                  className="underline text-[var(--sb-ink-soft)] hover:text-[var(--sb-ink)] text-xs font-bold"
+                >
+                  Bỏ tô
+                </button>
+              )}
+            </p>
             <input
               id={`edit-annotation-${word.id}`}
               value={editFields.annotation}
@@ -210,7 +236,7 @@ const WordCard = memo(function WordCard({ word, onDelete, onUpdate, onToggleHard
           <>
             <div className="flex items-start justify-between gap-2 mb-1.5">
               <div className="flex-1 min-w-0">
-                <h3 className="sb-font-display text-[var(--sb-ink)] font-extrabold text-2xl leading-snug break-words">{word.english}</h3>
+                <h3 className="sb-font-display text-[var(--sb-ink)] font-extrabold text-2xl leading-snug break-words"><HighlightedWord text={word.english} highlight={word.highlight} /></h3>
                 {word.annotation && (
                   <p className="sb-vocab-meta mt-0.5 break-words">({word.annotation})</p>
                 )}
