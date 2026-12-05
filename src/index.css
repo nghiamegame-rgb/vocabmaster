@@ -524,3 +524,6 @@ body {
   text-underline-offset: 3px;
 }
 h3 .vm-hl { font-weight: 800; } /* card titles are already 800 */
+.vm-hl-strong { font-weight: 900; } /* Quiz / Ghép cặp / Listening text is already bold */
+/* A parent underline (Listening hint) would run through the highlight as a second line. */
+.underline .vm-hl { display: inline-block; }

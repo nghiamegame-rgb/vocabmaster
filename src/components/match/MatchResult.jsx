@@ -2,6 +2,7 @@ import { Volume2, Trophy, RefreshCw, RotateCcw, SlidersHorizontal } from 'lucide
 import { playAudio } from '../../utils/audio';
 import { formatTime } from '../../utils/matchGame';
 import { Stars } from './MatchParts';
+import { HighlightedWord } from '../HighlightField';
 
 function levelNote(entry, latestWords) {
   if (!entry.recorded) return null;
@@ -52,7 +53,7 @@ export default function MatchResult({ result, latestWords, onNew, onRetry, onSet
                 <Volume2 size={18} aria-hidden="true" />
               </button>
               <div className="min-w-0 flex-1">
-                <p className="font-extrabold text-[var(--sb-ink)] break-words">{e.word.english}</p>
+                <p className="font-extrabold text-[var(--sb-ink)] break-words"><HighlightedWord text={e.word.english} highlight={e.word.highlight} strong /></p>
                 <p className="text-sm text-[var(--sb-ink-soft)] font-semibold break-words line-clamp-2" title={e.word.vietnamese}>{e.word.vietnamese}</p>
               </div>
               <div className="text-right text-xs font-bold shrink-0">

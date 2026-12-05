@@ -90,8 +90,8 @@ try {
   await page.locator('#nav-tab-vocabulary').click();
   assert.equal(await page.locator('h3:has-text("harbour") .vm-hl').textContent(), 'our');
 
-  // Other tabs never highlight.
-  for (const tab of ['dashboard', 'match', 'listening', 'quiz', 'dictation', 'grammar']) {
+  // Dictation/Grammar/Dashboard never highlight (Quiz, Ghép cặp, Listening: vocab-highlight-everywhere-browser).
+  for (const tab of ['dashboard', 'dictation', 'grammar']) {
     await page.locator(`#nav-tab-${tab}`).click();
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.vm-hl').count(), 0, `no highlight in ${tab}`);
