@@ -11,6 +11,7 @@ import {
 import { isDueForReview } from '../hooks/useVocabStore';
 import { buildListeningRound } from '../utils/wordSelection';
 import WordInitialTile from './WordInitialTile';
+import { HighlightedWord } from './HighlightField';
 // Loaded only when the learner picks the Dictation source (keeps the main bundle small).
 const DictationWordListening = lazy(() => import('./DictationWordListening'));
 
@@ -125,7 +126,7 @@ function ImageCard({ word, state, onClick, showMeaning, onToggleMeaning, index, 
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--sb-paper-deep)] text-[var(--sb-ink)]">
             <span className="text-4xl mb-2">📷</span>
             <span className="text-xs text-center px-2 font-semibold">
-              {word.english}
+              <HighlightedWord text={word.english} highlight={word.highlight} strong />
               {word.annotation?.trim() && (
                 <span className="ml-1 text-[10px] font-normal text-[var(--sb-ink-soft)]">({word.annotation.trim()})</span>
               )}
@@ -492,7 +493,7 @@ export default function ListeningReview({ words, updateWordLevel, dictationStore
           <PromptCard
             label="Which image matches…"
             hint={<>
-              {round.correct.english}
+              <HighlightedWord text={round.correct.english} highlight={round.correct.highlight} strong />
               {round.correct.annotation?.trim() && (
                 <span className="sb-font-body ml-1.5 text-sm font-medium text-[var(--sb-ink-soft)]">({round.correct.annotation.trim()})</span>
               )}
@@ -514,13 +515,13 @@ export default function ListeningReview({ words, updateWordLevel, dictationStore
             <AnswerFeedback isCorrect={isCorrectAnswer}>
               {isCorrectAnswer
                 ? <>Excellent! +1 streak for <span className="underline underline-offset-2 ml-1">
-                    {round.correct.english}
+                    <HighlightedWord text={round.correct.english} highlight={round.correct.highlight} strong />
                     {round.correct.annotation?.trim() && (
                       <span className="sb-font-body ml-1.5 text-sm font-medium text-[var(--sb-ink-soft)]">({round.correct.annotation.trim()})</span>
                     )}
                   </span></>
                 : <>Wrong — streak reset. The answer was <span className="font-bold ml-1">
-                    {round.correct.english}
+                    <HighlightedWord text={round.correct.english} highlight={round.correct.highlight} strong />
                     {round.correct.annotation?.trim() && (
                       <span className="sb-font-body ml-1.5 text-sm font-medium text-[var(--sb-ink-soft)]">({round.correct.annotation.trim()})</span>
                     )}

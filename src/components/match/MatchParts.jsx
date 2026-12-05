@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Volume2, Star } from 'lucide-react';
 import { cardText } from '../../utils/matchGame';
+import { HighlightedWord } from '../HighlightField';
 
 function ImageFace({ url }) {
   const [failed, setFailed] = useState(false);
@@ -13,7 +14,9 @@ export function CardFace({ card, word }) {
   if (card.side === 'left' && card.kind === 'listen-meaning') return <Volume2 size={28} aria-hidden="true" />;
   if (card.side === 'left' && card.kind === 'image-word') return <ImageFace url={word.imageUrl} />;
   const text = cardText(card, word);
-  return <span className="line-clamp-3 break-words text-center leading-snug">{text}</span>;
+  return <span className="line-clamp-3 break-words text-center leading-snug">
+    {text === word.english ? <HighlightedWord text={text} highlight={word.highlight} strong /> : text}
+  </span>;
 }
 
 export function Toggle({ id, checked, onChange, label, hint }) {

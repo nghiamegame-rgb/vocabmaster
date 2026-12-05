@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addHighlight, removeHighlight, highlightSegments } from '../utils/vocabHighlight';
 
-// Vocabulary tab only. Text is rendered as React text nodes (no innerHTML).
-export function HighlightedWord({ text, highlight }) {
+// Text is rendered as React text nodes (no innerHTML). Used by Vocabulary, Smart Quiz,
+// Ghép cặp and Listening (never Dictation/Grammar). `strong` = weight 900 for already-bold text.
+export function HighlightedWord({ text, highlight, strong = false }) {
   return highlightSegments(text, highlight).map((s, i) =>
-    s.on ? <span key={i} className="vm-hl">{s.text}</span> : s.text);
+    s.on ? <span key={i} className={strong ? 'vm-hl vm-hl-strong' : 'vm-hl'}>{s.text}</span> : s.text);
 }
 
 let ruler;

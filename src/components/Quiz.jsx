@@ -12,6 +12,7 @@ import { parseResponse, quizCountIssue } from '../utils/quizParse';
 import { evaluateFeedbackAdvance, getFeedbackNowMs } from '../utils/quizFeedback';
 import { shuffle } from '../utils/wordSelection';
 import WordInitialTile from './WordInitialTile';
+import { HighlightedWord } from './HighlightField';
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                            */
@@ -724,6 +725,12 @@ function optionClass(idx, answered, correctIndex, selected) {
   return 'bg-[var(--sb-disabled-bg)] border-[var(--sb-disabled-border)] text-[var(--sb-disabled-text)] cursor-not-allowed';
 }
 
+/** Standalone vocabulary word with its spelling highlight (display only; never used for grading/TTS). */
+function QuizWord({ text, words }) {
+  const w = words.find(x => x.english.toLowerCase() === (text || '').toLowerCase());
+  return w?.highlight ? <HighlightedWord text={text} highlight={w.highlight} strong /> : text;
+}
+
 /** Look up display-only notes without changing option or answer text. */
 function QuizAnnotation({ english, words, onDark = false }) {
   const annotation = words.find(
@@ -806,6 +813,9 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
   const wordObj = mode === 'structure' ? null : words.find(
     w => w.english.toLowerCase() === (q.wordEnglish || '').toLowerCase()
   );
+
+  // Structure options are not vocabulary: never highlight them.
+  const vocabWords = mode === 'structure' ? [] : words;
 
   // Stored imageUrl, otherwise a local initial-letter tile (no image service).
   const imageUrl = wordObj?.imageUrl?.trim() || null;
@@ -1182,7 +1192,7 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
               <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
                 <Volume2 size={13} className="text-white/90" />
                 <span className="text-white font-bold text-sm drop-shadow">
-                  {q.wordEnglish}
+                  <QuizWord text={q.wordEnglish} words={vocabWords} />
                   <QuizAnnotation english={q.wordEnglish} words={words} onDark />
                 </span>
               </div>
@@ -1212,7 +1222,7 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
                   <div className="hidden sm:flex absolute bottom-2.5 left-2.5 right-2.5 items-center gap-1.5">
                     <Volume2 size={13} className="text-[var(--sb-ochre-soft)] shrink-0" />
                     <span className="text-white font-bold text-sm drop-shadow truncate">
-                      {q.wordEnglish}
+                      <QuizWord text={q.wordEnglish} words={vocabWords} />
                       <QuizAnnotation english={q.wordEnglish} words={words} onDark />
                     </span>
                   </div>
@@ -1246,7 +1256,7 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
                 {OPTION_LABELS[idx]}
               </span>
               <span className="font-bold flex-1">
-                {opt}
+                <QuizWord text={opt} words={vocabWords} />
                 <QuizAnnotation english={opt} words={words} />
               </span>
               {answered && idx === q.correctIndex && (
@@ -1286,7 +1296,7 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
               <AlertCircle size={14} className="text-[var(--sb-ochre-text)] shrink-0" />
               <span className="text-[var(--sb-ink)] text-sm font-medium">
                 Answer: <strong className="text-[var(--sb-ochre-text)]">
-                  {q.wordEnglish}
+                  <QuizWord text={q.wordEnglish} words={vocabWords} />
                   <QuizAnnotation english={q.wordEnglish} words={words} />
                 </strong>
               </span>
@@ -1352,7 +1362,7 @@ function QuizGame({ questions, words, onFinish, updateWordLevel, answerMode, mod
                 {dictCorrect
                   ? 'Correct! 🎉'
                   : <>Wrong. The answer is <strong className="text-[var(--sb-ink)]">
-                      {q.wordEnglish}
+                      <QuizWord text={q.wordEnglish} words={vocabWords} />
                       <QuizAnnotation english={q.wordEnglish} words={words} />
                     </strong></>}
               </span>
